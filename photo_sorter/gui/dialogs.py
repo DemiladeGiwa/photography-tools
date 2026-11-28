@@ -64,6 +64,7 @@ class SettingsDialog(_Dialog):
         check("auto_analyze", "Analyse new photos automatically when a folder opens")
         check("auto_advance", "Auto-advance after pick / reject / rating")
         check("animations", "Animations")
+        check("check_updates", "Check for updates when the app starts")
 
         section("Performance")
         r = tk.Frame(body, bg=T.SURF)
@@ -90,6 +91,8 @@ class SettingsDialog(_Dialog):
         btns = tk.Frame(self, bg=T.SURF)
         btns.pack(fill="x", padx=px(22), pady=(0, px(18)))
         ttk.Button(btns, text="About", style="Small.TButton", command=lambda: AboutDialog(app)).pack(side="left")
+        ttk.Button(btns, text="Check for updates", style="Small.TButton",
+                   command=lambda: app.check_for_updates(manual=True)).pack(side="left", padx=px(6))
         ttk.Button(btns, text="Save", style="Accent.TButton", command=self.save).pack(side="right")
         ttk.Button(btns, text="Cancel", command=self.destroy).pack(side="right", padx=px(8))
         self.center()
@@ -116,7 +119,7 @@ class AboutDialog(_Dialog):
         body.pack(fill="both", expand=True, padx=px(26), pady=px(22))
         tk.Label(body, text="Photography Tools", bg=T.SURF, fg=T.TEXT, font=T.font("big")).pack(anchor="w")
         tk.Label(body, text=f"Version {__version__}", bg=T.SURF, fg=T.ACC, font=T.font("bold")).pack(anchor="w")
-        tk.Label(body, text="Cull, group, organise and deliver photo shoots.\nMade by Demi. Free to use and share "
+        tk.Label(body, text="Cull, edit, organise and deliver photo shoots.\nMade by Demi. Free to use and share "
                             "(MIT licence).", bg=T.SURF, fg=T.MUTE, justify="left").pack(anchor="w", pady=(px(8), px(12)))
         info = [
             ("RAW support", "Yes (rawpy)" if HAS_RAWPY else "Off - install rawpy"),
@@ -130,5 +133,9 @@ class AboutDialog(_Dialog):
             r.pack(fill="x")
             tk.Label(r, text=k, bg=T.SURF, fg=T.MUTE, width=14, anchor="w", font=T.font("small")).pack(side="left")
             tk.Label(r, text=v, bg=T.SURF, fg=T.TEXT, anchor="w", font=T.font("small")).pack(side="left")
-        ttk.Button(body, text="Close", command=self.destroy).pack(anchor="e", pady=(px(16), 0))
+        r = tk.Frame(body, bg=T.SURF)
+        r.pack(fill="x", pady=(px(16), 0))
+        ttk.Button(r, text="Check for updates", style="Small.TButton",
+                   command=lambda: app.check_for_updates(manual=True)).pack(side="left")
+        ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.center()

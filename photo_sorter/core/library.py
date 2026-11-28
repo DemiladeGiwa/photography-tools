@@ -15,6 +15,7 @@ The photo library: the one shared model every tool works on.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import threading
@@ -84,6 +85,7 @@ class Photo:
     flag: Optional[str] = None
     label: Optional[str] = None
     touched: bool = False  # user made a decision by hand (auto-cull won't override)
+    edit: Optional[dict] = None  # non-destructive develop settings (see develop.EditSettings), applied on export
 
     group_id: Optional[int] = None
     is_best: bool = False
@@ -116,6 +118,10 @@ class Photo:
                 exts.append(e)
         exts.sort(key=lambda e: (e != "RAW", e))
         return "+".join(exts)
+
+    @property
+    def edited(self) -> bool:
+        return bool(self.edit) and any(k != "aspect" for k in self.edit)
 
     @property
     def quality_score(self) -> float:
@@ -260,6 +266,8 @@ class Library:
                 p.label = d.get("l")
                 p.touched = bool(d.get("t", False))
                 p.best_override = bool(d.get("b", False))
+                e = d.get("e")
+                p.edit = e if isinstance(e, dict) and e else None
             else:
                 self._import_xmp(p)
             # cached analysis available immediately -> instant reopen
@@ -488,6 +496,21 @@ class Library:
             p.touched = True
         self.mark_dirty()
 
+    def set_edit(self, photos: Sequence[Photo], edit: Optional[dict]) -> None:
+        """Store develop settings (a dict from ``EditSettings.to_json``); None or {} removes the edit."""
+        for p in photos:
+            p.edit = dict(edit) if edit else None
+        self.mark_dirty()
+
+    def edit_thumb_path(self, p: Photo) -> Optional[Path]:
+        """Where the thumbnail of an edited photo is cached (depends on the settings, so it never goes stale)."""
+        if not p.edit:
+            return None
+        from .develop import settings_hash
+
+        name = hashlib.sha1(p.key.encode("utf-8")).hexdigest()[:16]
+        return self.root / CACHE_DIRNAME / "edits" / f"{name}_{settings_hash(p.edit)}.jpg"
+
     def clear_decisions(self, photos: Optional[Sequence[Photo]] = None) -> None:
         for p in photos if photos is not None else self.photos:
             p.flag, p.rating, p.label, p.touched = None, 0, None, False
@@ -511,8 +534,10 @@ class Library:
             return
         decisions = dict(self._saved_state.get("decisions", {}))  # keep entries for files not present now
         for p in self.photos:
-            if p.flag or p.rating or p.label or p.touched or p.best_override:
+            if p.flag or p.rating or p.label or p.touched or p.best_override or p.edit:
                 decisions[p.key] = {"r": p.rating, "f": p.flag, "l": p.label, "t": p.touched, "b": p.best_override}
+                if p.edit:
+                    decisions[p.key]["e"] = p.edit
             else:
                 decisions.pop(p.key, None)
         state = {"version": 1, "saved_at": time.time(), "decisions": decisions,
@@ -579,7 +604,7 @@ class Library:
 
     def counts(self) -> Dict[str, int]:
         c = {"total": len(self.photos), "picks": 0, "rejects": 0, "unflagged": 0, "rated": 0,
-             "blurry": 0, "groups": len(self.groups), "errors": 0, "analyzed": 0}
+             "blurry": 0, "groups": len(self.groups), "errors": 0, "analyzed": 0, "edited": 0}
         for p in self.photos:
             if p.flag == FLAG_PICK:
                 c["picks"] += 1
@@ -595,6 +620,8 @@ class Library:
                 c["errors"] += 1
             if p.analyzed:
                 c["analyzed"] += 1
+            if p.edited:
+                c["edited"] += 1
         return c
 
     def thumbnail_bytes(self, p: Photo) -> Optional[bytes]:
@@ -612,6 +639,7 @@ class PhotoFilter:
     only_grouped: bool = False
     only_best: bool = False
     hide_non_best: bool = False
+    only_edited: bool = False
     min_quality: float = 0.0
     text: str = ""
     folder: Optional[str] = None
@@ -636,6 +664,8 @@ class PhotoFilter:
         if self.only_best and not p.is_best:
             return False
         if self.hide_non_best and p.group_id is not None and not p.is_best:
+            return False
+        if self.only_edited and not p.edited:
             return False
         if self.min_quality and p.quality_score < self.min_quality:
             return False

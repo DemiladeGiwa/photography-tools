@@ -18,7 +18,10 @@ SHORTCUTS = [
     ("F", "Show / hide the filmstrip in the loupe"),
     ("C", "Compare selected photos (2-4)"), ("Tab", "Next photo in Compare"), ("Esc", "Back to the grid"),
     ("Ctrl+Click / Shift+Click", "Select several photos"), ("Ctrl+A", "Select all"),
-    ("Ctrl+Z", "Undo last decision"), ("Ctrl+O", "Open folder"), ("Ctrl+F", "Search"),
+    ("E  or  D", "Edit the photo (exposure, colour, crop…)"), ("A / W", "Edit: Auto tone / Auto white balance"),
+    ("\\", "Edit: before / after"), ("R", "Edit: crop tool"), ("V", "Edit: black & white"),
+    ("Ctrl+Shift+C / V", "Copy / paste edits"),
+    ("Ctrl+Z", "Undo last decision (or edit, in Edit)"), ("Ctrl+O", "Open folder"), ("Ctrl+F", "Search"),
     ("Ctrl+I", "Import from card"), ("Ctrl+J", "Save selected as JPG"), ("F5", "Analyse"), ("F11", "Full screen"),
     ("Ctrl+,", "Settings"),
 ]
@@ -42,7 +45,7 @@ def handle_key(app, e) -> None:
         return
     ks = e.keysym
     if e.state & 0x4:
-        _ctrl_key(app, ks)
+        _ctrl_key(app, ks, shift=bool(e.state & 0x1))
         return
     if ks == "F11":
         app.toggle_fullscreen()
@@ -50,13 +53,30 @@ def handle_key(app, e) -> None:
         app.start_analysis()
     elif ks in ("question", "F1"):
         show_shortcuts(app)
+    elif app.current_view == "edit" and app.lib is not None:
+        _edit_key(app, ks)
     elif app.current_view in ("cull", "groups") and app.lib is not None:
         _culling_key(app, ks, shift=bool(e.state & 0x1))
 
 
-def _ctrl_key(app, ks: str) -> None:
+def _ctrl_key(app, ks: str, shift: bool = False) -> None:
     low = ks.lower()
-    if low == "z":
+    editing = app.current_view == "edit" and app.lib is not None
+    if shift and low == "c" and app.lib:
+        if editing:
+            app.views["edit"].copy_settings()
+        elif app._targets():
+            app.copy_edits(app._targets()[0])
+    elif shift and low == "v" and app.lib:
+        if editing:
+            app.views["edit"].paste_settings()
+        else:
+            app.paste_edits()
+    elif editing and (low == "y" or (low == "z" and shift)):
+        app.views["edit"].redo()
+    elif editing and low == "z":
+        app.views["edit"].undo()
+    elif low == "z":
         app.undo_decision()
     elif low == "o":
         app.open_folder()
@@ -67,7 +87,7 @@ def _ctrl_key(app, ks: str) -> None:
         app.views["cull"].focus_search()
     elif low == "i":
         app.switch_view("import")
-    elif low == "j" and app.current_view in ("cull", "groups") and app.lib:
+    elif low == "j" and app.current_view in ("cull", "groups", "edit") and app.lib:
         app.save_selected_as_jpg()
     elif ks == "comma":
         app.show_settings()
@@ -114,6 +134,8 @@ def _culling_key(app, ks: str, shift: bool) -> None:
             g.move(dx={"Left": -1, "Right": 1}.get(ks, 0), dy={"Up": -1, "Down": 1}.get(ks, 0), extend=shift)
     elif low == "c":
         app.open_compare(view.grid.selected_photos()[:4])
+    elif low in ("e", "d"):
+        app.open_editor(view.grid.current)
     elif mode == "loupe" and low == "z":
         cull.loupe.pane.toggle_zoom()
     elif mode == "loupe" and low == "h":
@@ -132,18 +154,59 @@ def _culling_key(app, ks: str, shift: bool) -> None:
             view.grid.move(dy=-1 if ks == "Prior" else 1)
 
 
+def _edit_key(app, ks: str) -> None:
+    ed = app.views["edit"]
+    low = ks.lower()
+    if low == "p":
+        app.decide_flag(FLAG_PICK)
+    elif low == "x" or ks == "Delete":
+        app.decide_flag(FLAG_REJECT)
+    elif low == "u":
+        app.decide_flag(None)
+    elif ks in "012345" and len(ks) == 1:
+        app.decide_rating(int(ks))
+    elif ks in _LABEL_KEYS:
+        app.decide_label(_LABEL_KEYS[ks])
+    elif ks in ("Left", "Up"):
+        ed.navigate(-1)
+    elif ks in ("Right", "Down"):
+        ed.navigate(1)
+    elif ks == "backslash":
+        ed.toggle_before()
+    elif low == "r":
+        ed.toggle_crop()
+    elif low == "a":
+        ed.auto_tone()
+    elif low == "w":
+        ed.auto_wb()
+    elif low == "v":
+        ed.toggle_bw()
+    elif low == "k":
+        ed.toggle_clip()
+    elif ks in ("Return", "KP_Enter") and ed.crop_mode:
+        ed.toggle_crop()
+    elif ks == "Escape":
+        if ed.crop_mode:
+            ed.toggle_crop()
+        else:
+            app.switch_view("cull")
+
+
 def show_shortcuts(app) -> None:
     win = tk.Toplevel(app)
     win.title("Keyboard shortcuts")
     win.configure(bg=T.SURF)
     win.transient(app)
     tk.Label(win, text="Keyboard shortcuts", bg=T.SURF, fg=T.TEXT, font=T.font("h2")).grid(
-        row=0, column=0, columnspan=2, sticky="w", padx=px(20), pady=(px(18), px(10)))
-    for i, (k, d) in enumerate(SHORTCUTS, start=1):
+        row=0, column=0, columnspan=4, sticky="w", padx=px(20), pady=(px(18), px(10)))
+    half = (len(SHORTCUTS) + 1) // 2
+    for i, (k, d) in enumerate(SHORTCUTS):
+        col, r = (0, i + 1) if i < half else (2, i - half + 1)
         tk.Label(win, text=k, bg=T.SURF2, fg=T.ACC, font=T.font("mono"), padx=px(8), pady=px(2)).grid(
-            row=i, column=0, sticky="e", padx=(px(20), px(10)), pady=px(2))
-        tk.Label(win, text=d, bg=T.SURF, fg=T.TEXT, anchor="w").grid(row=i, column=1, sticky="w", padx=(0, px(24)))
+            row=r, column=col, sticky="e", padx=(px(20), px(10)), pady=px(2))
+        tk.Label(win, text=d, bg=T.SURF, fg=T.TEXT, anchor="w").grid(row=r, column=col + 1, sticky="w",
+                                                                      padx=(0, px(16)))
     tk.Label(win, text=f"Photography Tools v{__version__}", bg=T.SURF, fg=T.FAINT, font=T.font("tiny")).grid(
-        row=len(SHORTCUTS) + 1, column=0, columnspan=2, pady=px(14))
+        row=half + 1, column=0, columnspan=4, pady=px(14))
     win.bind("<Escape>", lambda e: win.destroy())
     win.focus_set()

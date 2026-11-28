@@ -360,6 +360,8 @@ class ThumbGrid(tk.Frame):
         tx = cx + iw // 2 - px(5)
         if p.has_raw:
             self._pill(tx, by, p.type_label, "#26282e", T.MUTE, anchor="ne", tag=tag)
+        if p.edited:
+            self._pill(tx, by + (px(18) if p.has_raw else 0), "◐ EDITED", "#2d2717", T.ACC, anchor="ne", tag=tag)
         ty = cy + ih // 2 - px(5)
         if p.is_best:
             self._pill(bx, ty, "★ BEST", T.ACC, T.ACC_TEXT, anchor="sw", tag=tag)

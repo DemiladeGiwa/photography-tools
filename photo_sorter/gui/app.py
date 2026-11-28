@@ -28,6 +28,7 @@ from .theme import px
 NAV = [
     ("import", "⤓", "Import"),
     ("cull", "▦", "Cull"),
+    ("edit", "◐", "Edit"),
     ("groups", "❏", "Groups"),
     ("auto", "✦", "Auto-Cull"),
     ("insights", "◔", "Insights"),
@@ -36,7 +37,7 @@ NAV = [
     ("history", "↺", "History"),
 ]
 # Screens that need an open folder; without one the Welcome screen is shown instead.
-NEEDS_LIBRARY = {"cull", "groups", "auto", "insights", "organize", "export", "history"}
+NEEDS_LIBRARY = {"cull", "edit", "groups", "auto", "insights", "organize", "export", "history"}
 
 class App(tk.Tk):
     def __init__(self, folder: Optional[Path] = None, start_view: str = "cull"):
@@ -74,6 +75,7 @@ class App(tk.Tk):
         self._last_live_refresh = 0.0
         self.auto_advance = tk.BooleanVar(value=self.settings.get("auto_advance", True))
         self.recursive_var = tk.BooleanVar(value=self.settings.get("recursive", False))
+        self.edit_clipboard: Optional[dict] = None  # develop settings copied with Ctrl+Shift+C
 
         self._build_topbar()
         body = tk.Frame(self, bg=T.BG)
@@ -83,6 +85,7 @@ class App(tk.Tk):
         self.content.pack(side="left", fill="both", expand=True)
 
         from .cull_view import CullView
+        from .edit_view import EditView
         from .import_view import ImportView
         from .insights_view import InsightsView
         from .auto_view import AutoCullView
@@ -97,6 +100,7 @@ class App(tk.Tk):
         self.views["import"] = ImportView(self.content, self)
         self.views["insights"] = InsightsView(self.content, self)
         self.views["cull"] = CullView(self.content, self)
+        self.views["edit"] = EditView(self.content, self)
         self.views["groups"] = GroupsView(self.content, self)
         self.views["auto"] = AutoCullView(self.content, self)
         self.views["organize"] = OrganizeView(self.content, self)
@@ -119,6 +123,8 @@ class App(tk.Tk):
             if last.is_dir():
                 self.after(50, lambda: self.open_folder(last))
         self.report_callback_exception = self._report_exception
+        if self.settings.get("check_updates", True) and time.time() - float(self.settings.get("last_update_check", 0)) > 86400:
+            self.after(4000, lambda: self.check_for_updates(manual=False))
 
     # ================================================================ layout
     def _build_topbar(self) -> None:
@@ -266,6 +272,8 @@ class App(tk.Tk):
             v.on_show()
         if shown == "cull":
             v.grid.canvas.focus_set()
+        elif shown == "edit":
+            v.canvas.focus_set()
 
     # ================================================================ folders
     def _recent_menu(self, e) -> None:
@@ -605,35 +613,155 @@ class App(tk.Tk):
         return []
 
     def save_selected_as_jpg(self, photos: Optional[List[Photo]] = None) -> None:
-        """Convert the selected photos to full-size JPEGs in a folder you choose (originals untouched)."""
+        """Ask for size / quality / folder, then write JPEGs of the selected photos with their edits."""
         if not self.lib:
             return
         photos = list(photos if photos is not None else self._targets())
         if not photos:
             return self.toast("Select some photos first.", "warn")
+        from .jpg_dialog import SaveJpgDialog
+
+        SaveJpgDialog(self, photos)
+
+    def run_save_jpg(self, photos: List[Photo], opts: dict) -> None:
+        """Write JPEGs with the options chosen in the Save as JPG dialog (see ``jpg_dialog``)."""
         lib = self.lib
-        start = self.settings.get("jpg_dest") or str(lib.root.parent)
-        chosen = filedialog.askdirectory(title=f"Save {len(photos)} photo{'s' if len(photos) != 1 else ''} as JPG to…",
-                                         initialdir=start, parent=self)
-        if not chosen:
+        if lib is None:
             return
-        self.settings["jpg_dest"] = chosen
-        T.save_settings(self.settings)
         from ..core import web_export as we
 
-        dest = Path(chosen) / f"{lib.root.name} - JPG"
+        dest = Path(opts["dest"])
+        if opts.get("subfolder", True):
+            dest = dest / f"{lib.root.name} - JPG"
 
         def work(progress, stop):
-            return we.save_as_jpg(lib, photos, dest, 95, progress, stop)
+            return we.save_as_jpg(lib, photos, dest, int(opts.get("quality", 95)), progress, stop,
+                                  long_edge=int(opts.get("long_edge", 0)), apply_edits=bool(opts.get("edits", True)),
+                                  keep_exif=bool(opts.get("exif", True)), rename_template=opts.get("rename", ""))
 
         def done(res):
             n, _journal, errors = res
             self.toast(f"Saved {n} JPG{'s' if n != 1 else ''} to {dest.name}."
                        + (f" {len(errors)} failed." if errors else ""), "warn" if errors else "ok")
-            if n:
+            if n and opts.get("open", True):
                 fo.open_in_file_manager(dest)
 
         self.run_task("Saving JPGs", work, done)
+
+    # ================================================================ edits
+    def open_editor(self, photo: Optional[Photo] = None) -> None:
+        if not self.lib:
+            return
+        src = self.views.get(self.current_view)
+        if photo is None and src is not None and hasattr(src, "grid"):
+            photo = src.grid.current
+        cull = self.views["cull"]
+        if photo is not None:
+            if cull.mode != "grid":
+                cull.close_viewer()
+            if photo.key not in cull.grid.index:
+                cull.reset_filters()
+            cull.grid.select(photo)
+        self.switch_view("edit")
+
+    def apply_edits_to(self, photos: List[Photo], edit: Optional[dict], keys: Optional[List[str]] = None,
+                       message: str = "") -> None:
+        """Set (``keys`` None) or paste (only ``keys``) develop settings on several photos."""
+        if not self.lib or not photos:
+            return
+        from ..core import develop as dv
+
+        before = [(p, p.edit) for p in photos]
+        for p in photos:
+            new = dv.merge(p.edit or {}, edit or {}, keys) if keys is not None else (edit or {})
+            self.lib.set_edit([p], None if dv.EditSettings.from_json(new).is_default else new)
+            self.images.invalidate(p.key)
+        self._edit_undo = before
+        self.refresh_counts()
+        self._refresh_after_edits(photos)
+        if message:
+            self.toast(message, "ok", action=("Undo", self.undo_edits))
+
+    def undo_edits(self) -> None:
+        before = getattr(self, "_edit_undo", None)
+        if not before or not self.lib:
+            return
+        for p, e in before:
+            self.lib.set_edit([p], e)
+            self.images.invalidate(p.key)
+        self._edit_undo = None
+        self.refresh_counts()
+        self._refresh_after_edits([p for p, _e in before])
+
+    def _refresh_after_edits(self, photos: List[Photo]) -> None:
+        v = self.views.get(self.current_view)
+        if self.current_view == "cull":
+            v.refresh([p.key for p in photos])
+        elif self.current_view == "edit":
+            ed = v
+            if ed.photo in photos:
+                ed.open(ed.photo)
+            ed.strip.redraw()
+        elif self.current_view == "groups":
+            v.refresh()
+
+    def copy_edits(self, p: Photo) -> None:
+        self.edit_clipboard = dict(p.edit or {})
+        self.toast(f"Copied the edits of {p.name}." if p.edited else f"{p.name} has no edits - pasting this "
+                   "will clear edits.", "ok" if p.edited else "info")
+
+    def paste_edits(self, photos: Optional[List[Photo]] = None) -> None:
+        photos = list(photos if photos is not None else self._targets())
+        if self.edit_clipboard is None:
+            return self.toast("Copy a photo's edits first (right-click › Copy edits, or Ctrl+Shift+C).", "info")
+        from .edit_view import PASTE_KEYS
+
+        self.apply_edits_to(photos, self.edit_clipboard, PASTE_KEYS,
+                            f"Pasted edits to {len(photos)} photo{'s' if len(photos) != 1 else ''}.")
+
+    def reset_edits(self, photos: Optional[List[Photo]] = None) -> None:
+        photos = [p for p in (photos if photos is not None else self._targets()) if p.edited]
+        if photos:
+            self.apply_edits_to(photos, None, None, f"Removed edits from {len(photos)} "
+                                                    f"photo{'s' if len(photos) != 1 else ''}.")
+
+    def auto_tone_photos(self, photos: Optional[List[Photo]] = None, white_balance: bool = False) -> None:
+        """Lightroom-style Auto on many photos at once (keeps any crop and other edits)."""
+        photos = list(photos if photos is not None else self._targets())
+        if not photos or not self.lib:
+            return self.toast("Select some photos first.", "warn")
+        lib = self.lib
+        from ..core import develop as dv
+
+        def work(progress, stop):
+            results = {}
+            for i, p in enumerate(photos, start=1):
+                if stop():
+                    break
+                src, _err = dv.load_photo_source(p, 640)
+                if src is not None:
+                    s = dv.EditSettings.from_json(p.edit)
+                    vals = dv.auto_tone(src, s)
+                    if white_balance:
+                        vals["temp"], vals["tint"] = dv.auto_white_balance(src, s)
+                    for k, v in vals.items():
+                        setattr(s, k, v)
+                    results[p.key] = s.to_json()
+                progress(i, len(photos), p.name)
+            return results
+
+        def done(results):
+            before = [(p, p.edit) for p in photos if p.key in results]
+            for p, _e in before:
+                lib.set_edit([p], results[p.key])
+                self.images.invalidate(p.key)
+            self._edit_undo = before
+            self.refresh_counts()
+            self._refresh_after_edits(photos)
+            self.toast(f"Auto applied to {len(results)} photo{'s' if len(results) != 1 else ''}. "
+                       "Fine-tune any of them in Edit.", "ok", action=("Undo", self.undo_edits))
+
+        self.run_task("Auto tone", work, done)
 
     def push_undo(self, photos: List[Photo]) -> None:
         snap = [(p, p.rating, p.flag, p.label, p.touched) for p in photos]
@@ -661,6 +789,8 @@ class App(tk.Tk):
                 if nxt is not None:
                     cull.grid.select(nxt)
             cull.refresh([p.key for p in targets])
+        elif self.current_view == "edit":
+            view.refresh()
         elif self.current_view == "groups":
             if self.auto_advance.get() and len(targets) == 1:
                 nxt = view.grid.next_after(targets[0])
@@ -767,6 +897,37 @@ class App(tk.Tk):
         from .dialogs import AboutDialog
 
         AboutDialog(self)
+
+    def check_for_updates(self, manual: bool = True) -> None:
+        """Look for a newer version on GitHub (in the background) and offer the download."""
+        from .. import __version__
+        from ..core import updates
+
+        result: Dict[str, object] = {}
+        t = threading.Thread(target=lambda: result.__setitem__("info", updates.check()), daemon=True)
+        t.start()
+        if manual:
+            self.toast("Checking for updates…", "info")
+
+        def poll():
+            if t.is_alive():
+                self.after(250, poll)
+                return
+            info = result.get("info")
+            self.settings["last_update_check"] = time.time()
+            if info is None:
+                if manual:
+                    self.toast("Couldn't reach GitHub to check for updates.", "warn")
+                return
+            if info.newer:
+                import webbrowser
+
+                self.toast(f"Photography Tools {info.latest} is available (you have {__version__}). Your settings "
+                           "and decisions carry over.", "info", action=("Download", lambda: webbrowser.open(info.url)))
+            elif manual:
+                self.toast(f"You're up to date (v{__version__}).", "ok")
+
+        self.after(250, poll)
 
     def toggle_fullscreen(self) -> None:
         try:

@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.4.0
+- **New Edit screen** (press **E**, or the ◐ Edit button). Lightroom-style sliders for white balance (temperature, tint), light (exposure, contrast, highlights, shadows, whites, blacks), presence (clarity, dehaze, vibrance, saturation), detail (sharpening, noise reduction, colour noise), vignette, and black & white. There's a live RGB histogram with clipping warnings, a before/after view (**\\**) and a clipping overlay (**K**).
+- **Auto** (**A**) sets the lighting for you, like Lightroom's Auto: exposure, contrast, highlights, shadows, whites and blacks, plus a little vibrance. **Auto WB** (**W**) removes colour casts.
+- **RAW files (CR2, NEF, ARW, DNG…) are edited from the sensor data**, in 16-bit linear light, so blown-looking skies can be pulled back with Highlights and white balance works properly. RAW+JPEG pairs are edited from the RAW.
+- **Crop and straighten** with aspect presets (1:1, 4:5, 2:3, 16:9…), rotate and flip. Drag corners/edges, drag inside to move, Enter to apply (**R** opens the crop tool).
+- **Edits are applied when you save JPGs** and never change your originals. They're stored with your decisions, so they survive renames, organising and updates. Undo/redo with Ctrl+Z / Ctrl+Y.
+- **Edit many photos at once:** right-click a selection › Edits › *Auto tone*, *Copy / Paste edits* (Ctrl+Shift+C / V) or *Remove edits*. In Edit, *Sync to selected* and *Previous* reuse settings. Copy/paste leaves each photo's crop alone.
+- Edited photos show their edits in the grid, loupe, filmstrip and compare, with an **EDITED** badge, an *Only edited* filter and a summary in the details panel.
+- **Save as JPG now asks first**: folder, size (full size or a long edge), quality, rename template, apply edits, keep EXIF. Your choices are remembered. Share-ready JPEGs (Export) apply edits too.
+- **Check for updates** (Settings or About, and once a day on start - can be turned off). It only offers a link; installing a new version keeps all your settings, decisions and edits.
+- Command line: `python -m photo_sorter jpg FOLDER [--picks] [--auto] [--size 2048]`.
+- **Fixes:** very detailed or noisy photos could fail to save as JPG ("Suspension not allowed here"). Saved JPGs from RAW-only photos now keep the camera's EXIF. The shortcuts window is two columns so it fits on smaller screens.
+
 ## 4.3.0
 - **Much faster culling.** Moving through photos with the arrow keys now takes a few milliseconds instead of a quarter to half a second, and a pick or reject about 60 ms instead of 650 ms. The details panel updates in place and keeps its layout, and the grid only redraws what changed.
 - **Faster loupe.** Stepping between photos is about 6x quicker (roughly 70 ms instead of 450 ms). The photo appears at once from its thumbnail while the sharp version loads, and holding an arrow key no longer queues a decode for every photo you pass.

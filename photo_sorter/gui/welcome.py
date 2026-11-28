@@ -21,6 +21,9 @@ TIPS = [
     "Right-click any photo and choose 'Find similar photos' to see every shot like it.",
     "Export can make share-ready JPEGs with a watermark, or hand your ratings to Lightroom.",
     "Every move, rename and delete can be undone from History.",
+    "Press E to edit a photo: Auto fixes the lighting, and RAW files keep their full highlight detail.",
+    "Edits never touch your originals. They're applied when you save JPGs (Ctrl+J).",
+    "Right-click a selection › Edits › Auto tone to brighten a whole set of RAW files at once.",
 ]
 
 
@@ -52,7 +55,7 @@ class WelcomeView(tk.Frame):
         txt = tk.Frame(hero, bg=T.BG)
         txt.pack(side="left")
         tk.Label(txt, text="Photography Tools", bg=T.BG, fg=T.TEXT, font=T.font("big")).pack(anchor="w")
-        tk.Label(txt, text="Cull, group, organise and deliver a shoot - fast.", bg=T.BG, fg=T.MUTE,
+        tk.Label(txt, text="Cull, edit, organise and deliver a shoot - fast.", bg=T.BG, fg=T.MUTE,
                  font=T.font("body")).pack(anchor="w")
 
         actions = tk.Frame(self.wrap, bg=T.BG)

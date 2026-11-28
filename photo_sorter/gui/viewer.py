@@ -14,6 +14,7 @@ from ..core import blur_detector
 from ..core.constants import PREVIEW_MAX_DIM
 from ..core.library import FLAG_PICK, FLAG_REJECT, Photo
 from . import theme as T
+from .images import edit_sig
 from .theme import px
 
 def _rgb(hex_color: str):
@@ -72,6 +73,7 @@ class ImagePane(tk.Canvas):
         self._fade_item = None
         self._fit_key = None  # what the cached fit-to-window frame in self._tk shows
         self._preview_job = None
+        self._sig = ""  # edit signature of the photo shown (a new edit means a new preview)
         state.listeners.append(self.render_later)
         self.bind("<Configure>", lambda e: self.render_later())
         self.bind("<ButtonPress-1>", self._press)
@@ -83,9 +85,11 @@ class ImagePane(tk.Canvas):
 
     # ------------------------------------------------------------ data
     def set_photo(self, photo: Optional[Photo]) -> None:
-        if photo is self.photo and self.preview is not None:
+        sig = edit_sig(photo) if photo is not None else ""
+        if photo is self.photo and self.preview is not None and sig == self._sig:
             self.render_later()
             return
+        self._sig = sig
         import time as _t
 
         now = _t.perf_counter()
@@ -140,6 +144,8 @@ class ImagePane(tk.Canvas):
         p = self.photo
         if self.preview is not None:
             w, h = self.preview.size
+            if p is not None and p.edit and (p.edit.get("crop") or p.edit.get("straighten")):
+                return w, h  # cropped: the camera's pixel size no longer applies
             if p is not None and p.meta.width and p.meta.height:
                 mw, mh = p.meta.width, p.meta.height
                 if (mw > mh) != (w > h):

@@ -43,6 +43,7 @@ class WebExportOptions:
     opacity: float = 0.6  # 0-1
     size_pct: float = 3.0  # text height as % of the long edge
     rename_template: str = ""
+    apply_edits: bool = True  # develop edits made in the Edit screen (crop, exposure...)
 
 
 def _font(px_size: int) -> ImageFont.ImageFont:
@@ -82,38 +83,68 @@ def apply_watermark(img: Image.Image, text: str, position: str = "bottom-right",
     return Image.alpha_composite(base, layer).convert("RGB")
 
 
+def exif_bytes(p: Photo) -> Optional[bytes]:
+    """Camera EXIF for the output JPEG (orientation reset: the pixels are already upright)."""
+    candidates = [p.display] + [f for f in p.files if f != p.display]
+    for f in candidates:
+        try:
+            if image_loader.is_raw(f):
+                if not image_loader.HAS_RAWPY:
+                    continue
+                import io
+
+                with image_loader.rawpy.imread(str(f)) as raw:
+                    thumb = raw.extract_thumb()
+                if thumb.format != image_loader.rawpy.ThumbFormat.JPEG:
+                    continue
+                src = Image.open(io.BytesIO(thumb.data))
+            else:
+                src = Image.open(f)
+            with src:
+                ex = src.getexif()
+                if ex:
+                    ex[0x0112] = 1
+                    return ex.tobytes()
+        except Exception:
+            continue
+    return None
+
+
 def render_one(p: Photo, opts: WebExportOptions) -> Tuple[Optional[Image.Image], Optional[bytes], Optional[str]]:
-    bgr, err = image_loader.load_bgr(p.display, opts.long_edge or None)
-    if bgr is None:
-        return None, None, err
-    img = image_loader.bgr_to_pil(bgr)
+    if opts.apply_edits and p.edited:
+        from . import develop
+
+        rgb, err = develop.render_photo(p, p.edit, opts.long_edge or None)
+        if rgb is None:
+            return None, None, err
+        img = Image.fromarray(rgb)
+    else:
+        bgr, err = image_loader.load_bgr(p.display, opts.long_edge or None)
+        if bgr is None:
+            return None, None, err
+        img = image_loader.bgr_to_pil(bgr)
     if opts.sharpen and opts.long_edge:
         img = img.filter(ImageFilter.UnsharpMask(radius=0.8, percent=60, threshold=2))
     img = apply_watermark(img, opts.watermark, opts.position, opts.opacity, opts.size_pct)
-    exif = None
-    if opts.keep_exif:
-        try:
-            with Image.open(p.display) as src:
-                ex = src.getexif()
-                if ex:
-                    ex[0x0112] = 1  # pixels are already upright
-                    exif = ex.tobytes()
-        except Exception:
-            exif = None
+    exif = exif_bytes(p) if opts.keep_exif else None
     return img, exif, None
 
 
-def full_quality_options(destination: Path, quality: int = 95) -> WebExportOptions:
-    """Options for 'Save as JPG': original size, no sharpening or watermark, EXIF kept."""
-    return WebExportOptions(destination=Path(destination), long_edge=0, quality=quality, sharpen=False,
-                            keep_exif=True)
+def full_quality_options(destination: Path, quality: int = 95, long_edge: int = 0, apply_edits: bool = True,
+                         keep_exif: bool = True, rename_template: str = "") -> WebExportOptions:
+    """Options for 'Save as JPG': original size by default, no screen sharpening or watermark, EXIF kept."""
+    return WebExportOptions(destination=Path(destination), long_edge=int(long_edge or 0), quality=quality,
+                            sharpen=False, keep_exif=keep_exif, apply_edits=apply_edits,
+                            rename_template=rename_template)
 
 
 def save_as_jpg(lib: Library, photos: Sequence[Photo], destination: Path, quality: int = 95,
                 progress_cb: Optional[Callable[[int, int, str], None]] = None,
-                should_stop: Callable[[], bool] = lambda: False) -> Tuple[int, Journal, List[str]]:
-    """Convert the given photos (RAW, HEIC, PNG, JPG...) to full-size JPEGs. Originals are untouched."""
-    return export_web(lib, photos, full_quality_options(destination, quality), progress_cb, should_stop)
+                should_stop: Callable[[], bool] = lambda: False, long_edge: int = 0, apply_edits: bool = True,
+                keep_exif: bool = True, rename_template: str = "") -> Tuple[int, Journal, List[str]]:
+    """Convert the given photos (RAW, HEIC, PNG, JPG...) to JPEGs, with their edits. Originals are untouched."""
+    opts = full_quality_options(destination, quality, long_edge, apply_edits, keep_exif, rename_template)
+    return export_web(lib, photos, opts, progress_cb, should_stop)
 
 
 _SKIPPED = "skipped (stopped)"  # returned by a job that was stopped before it started
@@ -130,15 +161,25 @@ def _write_one(p: Photo, out: Path, opts: WebExportOptions) -> Optional[str]:
         kw["exif"] = exif
     try:
         img.save(out, "JPEG", **kw)
-    except OSError as e:
-        return str(e)
+    except OSError:
+        # Very detailed / noisy frames can overflow libjpeg's buffer with optimize+progressive
+        # ("Suspension not allowed here"); a plain baseline JPEG always works.
+        kw.pop("optimize", None)
+        kw.pop("progressive", None)
+        try:
+            img.save(out, "JPEG", **kw)
+        except OSError as e:
+            return str(e)
     return None
 
 
-def export_workers(opts: WebExportOptions) -> int:
-    # Full-size frames take ~100-150 MB each while being processed, so run fewer at once.
+def export_workers(opts: WebExportOptions, photos: Sequence[Photo] = ()) -> int:
+    # Full-size frames take ~100-150 MB each while being processed (more when developed), so run fewer at once.
     cpus = os.cpu_count() or 2
-    return max(1, min(3 if not opts.long_edge else 4, cpus - 1))
+    limit = 3 if not opts.long_edge else 4
+    if opts.apply_edits and not opts.long_edge and any(p.edited for p in photos):
+        limit = 2
+    return max(1, min(limit, cpus - 1))
 
 
 def export_web(
@@ -168,7 +209,7 @@ def export_web(
                 return _SKIPPED
             return _write_one(p, out, opts)
 
-        with ThreadPoolExecutor(max_workers=max_workers or export_workers(opts),
+        with ThreadPoolExecutor(max_workers=max_workers or export_workers(opts, photos),
                                 thread_name_prefix="jpeg") as pool:
             futures = [pool.submit(job, p, out) for p, out in zip(photos, outs)]
             for i, (p, out, fut) in enumerate(zip(photos, outs, futures), start=1):

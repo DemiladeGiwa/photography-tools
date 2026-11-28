@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-sorter"
-version = "4.3.0"
-description = "Photography Tools: cull, group, organise and export photo shoots - one window, one analysis pass."
+version = "4.4.0"
+description = "Photography Tools: cull, edit, group, organise and export photo shoots - one window, one analysis pass."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

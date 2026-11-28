@@ -216,8 +216,12 @@ class Inspector(tk.Frame):
         # --- info
         self.w_info = _Section(inner, "Info")
         self.info_rows: Dict[str, _Row] = {k: _Row(self.w_info.body, k)
-                                           for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Files")}
+                                           for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Files", "Edits")}
         self.w_files = tk.Frame(inner, bg=T.PANEL)
+        b = ttk.Button(self.w_files, text="◐ Edit", style="Small.TButton",
+                       command=lambda: self.photo and self.app.open_editor(self.photo))
+        b.pack(side="left", padx=(0, px(4)))
+        T.tip(b, "Exposure, colour, crop and more (E). Applied when you save JPGs.")
         ttk.Button(self.w_files, text="Open", style="Small.TButton",
                    command=lambda: self.photo and self.app.open_external(self.photo)).pack(side="left")
         ttk.Button(self.w_files, text="Show in folder", style="Small.TButton",
@@ -415,6 +419,10 @@ class Inspector(tk.Frame):
         if md.width and md.height:
             vals["Size"] = f"{md.width} × {md.height}  ({md.width * md.height / 1e6:.1f} MP)"
         vals["Files"] = ", ".join(f.name for f in p.files)
+        if p.edited:
+            from ..core.develop import EditSettings
+
+            vals["Edits"] = EditSettings.from_json(p.edit).describe()
         for key, row in self.info_rows.items():  # every row stays, so the panel keeps its height
             if key in vals:
                 row.set(vals[key])

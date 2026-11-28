@@ -157,6 +157,10 @@ class ExportView(tk.Frame):
         self.web_exif = tk.BooleanVar(value=True)
         ttk.Checkbutton(r, text="Keep camera info", variable=self.web_exif, style="Card.TCheckbutton").pack(
             side="left", padx=px(10))
+        self.web_edits = tk.BooleanVar(value=True)
+        cb = ttk.Checkbutton(r, text="Apply edits", variable=self.web_edits, style="Card.TCheckbutton")
+        cb.pack(side="left")
+        T.tip(cb, "Use the crop, exposure and colour you set in the Edit screen.")
         r = row("Watermark")
         self.web_wm = tk.StringVar(value=self.app.settings.get("watermark", ""))
         e = ttk.Entry(r, textvariable=self.web_wm)
@@ -171,7 +175,7 @@ class ExportView(tk.Frame):
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x", pady=(px(10), 0))
         ttk.Button(r, text="Export JPEGs", style="Accent.TButton", command=self.export_web).pack(side="left")
-        ttk.Button(r, text="Save selected as full-size JPG…", style="Small.TButton",
+        ttk.Button(r, text="Save selected as JPG…", style="Small.TButton",
                    command=lambda: self.app.save_selected_as_jpg(self.app.views["cull"].grid.selected_photos())
                    ).pack(side="left", padx=px(8))
         ttk.Button(r, text="Preview", command=self.preview_web).pack(side="left", padx=px(8))
@@ -304,7 +308,8 @@ class ExportView(tk.Frame):
         return we.WebExportOptions(destination=dest, long_edge=we.SIZE_PRESETS.get(self.web_size.get(), 2048),
                                    quality=max(50, min(100, q)), keep_exif=self.web_exif.get(),
                                    watermark=self.web_wm.get(), position=self.web_pos.get(),
-                                   opacity=float(self.web_op.get()), rename_template=self.ren_var.get().strip())
+                                   opacity=float(self.web_op.get()), rename_template=self.ren_var.get().strip(),
+                                   apply_edits=self.web_edits.get())
 
     def preview_web(self) -> None:
         lib = self.app.lib

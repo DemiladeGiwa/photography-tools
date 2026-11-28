@@ -7,6 +7,7 @@
     python -m photo_sorter organize FOLDER --folders "{YYYY}/{date}"   preview (add --yes to run)
     python -m photo_sorter flatten FOLDER      move photos from subfolders back up (add --yes)
     python -m photo_sorter xmp FOLDER          write ratings/labels to XMP sidecars
+    python -m photo_sorter jpg FOLDER          save JPEGs with your edits (--picks, --auto, --size 2048)
     python -m photo_sorter undo FOLDER         undo the most recent file operation
 """
 
@@ -20,7 +21,7 @@ from typing import List, Optional
 from . import __version__
 
 LEGACY_VIEWS = {"hub": "cull", "selector": "auto", "grouper": "groups", "blur": "cull", "gui": "cull"}
-COMMANDS = {"analyze", "cull", "organize", "flatten", "xmp", "undo"}
+COMMANDS = {"analyze", "cull", "organize", "flatten", "xmp", "undo", "jpg"}
 
 
 def _progress(done: int, total: int, name: str) -> None:
@@ -129,6 +130,34 @@ def cmd_xmp(a) -> None:
     print(f"Wrote {n} sidecars, {len(errors)} errors.")
 
 
+def cmd_jpg(a) -> None:
+    from .core import develop, export, web_export
+
+    lib = _open(a.folder, a.recursive, analyze=False)
+    photos = export.select(lib, "picks") if a.picks else list(lib.photos)
+    if not photos:
+        sys.exit("No photos to save (no picks yet?).")
+    if a.auto:
+        print(f"Auto tone on {len(photos)} photos…")
+        for i, p in enumerate(photos, start=1):
+            src, _err = develop.load_photo_source(p, 640)
+            if src is not None:
+                s = develop.EditSettings.from_json(p.edit)
+                for k, v in develop.auto_tone(src, s).items():
+                    setattr(s, k, v)
+                lib.set_edit([p], s.to_json())
+            _progress(i, len(photos), p.name)
+        lib.save_state()
+    dest = Path(a.out) if a.out else lib.root.parent / f"{lib.root.name} - JPG"
+    print(f"Saving {len(photos)} JPEGs to {dest}…")
+    n, _journal, errors = web_export.save_as_jpg(lib, photos, dest, a.quality, _progress, long_edge=a.size,
+                                                 apply_edits=not a.no_edits)
+    lib.close()
+    print(f"Saved {n} JPEGs, {len(errors)} problems.")
+    for e in errors[:10]:
+        print("  -", e)
+
+
 def cmd_undo(a) -> None:
     from .core import file_operations as fo
 
@@ -150,7 +179,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         p = argparse.ArgumentParser(prog="python -m photo_sorter", description="Photography Tools")
         p.add_argument("first", nargs="?", help="folder to open (or a legacy tool name)")
         p.add_argument("folder", nargs="?")
-        p.add_argument("--view", default=None, choices=["cull", "groups", "auto", "organize", "export", "history"])
+        p.add_argument("--view", default=None, choices=["cull", "edit", "groups", "auto", "organize", "export", "history"])
         p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
         a = p.parse_args(argv)
         view, folder = a.view or "cull", None
@@ -194,9 +223,17 @@ def main(argv: Optional[List[str]] = None) -> None:
     sp = add("xmp", "write ratings/labels to XMP sidecars")
     sp.add_argument("--pick-label", default="Green")
     add("undo", "undo the most recent file operation")
+    sp = add("jpg", "save JPEGs (RAW too) with the edits made in the app")
+    sp.add_argument("--picks", action="store_true", help="only picks")
+    sp.add_argument("--auto", action="store_true", help="apply Auto tone first (kept as an edit)")
+    sp.add_argument("--size", type=int, default=0, help="long edge in px (0 = full size)")
+    sp.add_argument("--quality", type=int, default=92)
+    sp.add_argument("--out", help="destination folder (default: '<folder> - JPG' next to it)")
+    sp.add_argument("--no-edits", action="store_true", help="ignore edits")
     a = p.parse_args(argv)
     {"analyze": cmd_analyze, "cull": cmd_cull, "organize": cmd_organize,
-     "flatten": lambda a: cmd_organize(a, flatten=True), "xmp": cmd_xmp, "undo": cmd_undo}[a.cmd](a)
+     "flatten": lambda a: cmd_organize(a, flatten=True), "xmp": cmd_xmp, "undo": cmd_undo,
+     "jpg": cmd_jpg}[a.cmd](a)
 
 
 if __name__ == "__main__":

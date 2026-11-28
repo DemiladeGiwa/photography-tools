@@ -19,6 +19,12 @@ from PIL import Image, ImageTk
 
 from ..core import image_loader
 from ..core.constants import PREVIEW_MAX_DIM, THUMB_MAX_DIM
+from ..core.develop import settings_hash
+
+
+def edit_sig(photo) -> str:
+    """Identifies what a photo looks like with its current edits ('' = unedited)."""
+    return settings_hash(photo.edit) if getattr(photo, "edited", False) else ""
 
 
 class LRU(OrderedDict):
@@ -112,8 +118,23 @@ class ImageService:
 
     def invalidate(self, key: str) -> None:
         self.thumb_src.pop(key, None)
+        self._pending.discard(key)
         for k in [k for k in self.thumb_tk if k[0] == key]:
             self.thumb_tk.pop(k, None)
+        for k in [k for k in self.previews if k[0] == key]:
+            self.previews.pop(k, None)
+
+    def set_thumb(self, photo, img: Image.Image) -> None:
+        """Replace a photo's grid thumbnail right away (the editor does this as you edit)."""
+        self.invalidate(photo.key)
+        img = img.copy()
+        img.thumbnail((THUMB_MAX_DIM, THUMB_MAX_DIM))
+        self.thumb_src.put(photo.key, img)
+        for fn in self._listeners:
+            try:
+                fn([photo.key])
+            except Exception:
+                pass
 
     def add_listener(self, fn: Callable[[str], None]) -> None:
         self._listeners.append(fn)
@@ -142,10 +163,13 @@ class ImageService:
 
     def _load_thumb(self, photo, gen: int, cache_only: bool = False) -> None:
         img = None
+        sig = edit_sig(photo)
         if gen == self._generation:  # skip work for a folder that's no longer open
             try:
-                data = self.lib.thumbnail_bytes(photo) if self.lib is not None else None
-                if data:
+                data = self.lib.thumbnail_bytes(photo) if self.lib is not None and not sig else None
+                if sig:
+                    img = self._edited_thumb(photo, cache_only)
+                elif data:
                     img = Image.open(io.BytesIO(data))
                     img.load()
                 elif not cache_only:
@@ -154,7 +178,25 @@ class ImageService:
                         img = image_loader.bgr_to_pil(bgr)
             except Exception:
                 img = None
-        self.q.put(("thumb", gen, photo.key, img))
+        self.q.put(("thumb", gen, photo.key, (img, sig)))
+
+    def _edited_thumb(self, photo, cache_only: bool) -> Optional[Image.Image]:
+        """Thumbnail with the photo's edits applied, cached as a small JPEG next to the analysis cache."""
+        path = self.lib.edit_thumb_path(photo) if self.lib is not None else None
+        if path is not None and path.exists():
+            img = Image.open(path)
+            img.load()
+            return img
+        if cache_only:
+            return None
+        from ..core import develop
+
+        rgb, _err = develop.render_photo(photo, photo.edit, THUMB_MAX_DIM)
+        if rgb is None:
+            return None
+        img = Image.fromarray(rgb)
+        save_edit_thumb(path, img)
+        return img
 
     def cancel_pending(self) -> None:
         """Drop queued thumbnail jobs (e.g. after a big scroll jump)."""
@@ -163,7 +205,7 @@ class ImageService:
 
     # ------------------------------------------------------------ previews
     def preview(self, photo, max_dim: Optional[int], callback: Callable[[Optional[Image.Image]], None]) -> None:
-        k = (photo.key, max_dim)
+        k = (photo.key, max_dim, edit_sig(photo))
         img = self.previews.get_(k)
         if img is not None:
             callback(img)
@@ -173,22 +215,29 @@ class ImageService:
             return
         self._preview_pending[k] = [callback]
         gen = self._generation
-        self.preview_pool.submit(self._load_preview, photo, max_dim, gen)
+        self.preview_pool.submit(self._load_preview, photo, max_dim, gen, k)
 
     def prefetch(self, photo, max_dim: Optional[int] = PREVIEW_MAX_DIM) -> None:
-        k = (photo.key, max_dim)
+        k = (photo.key, max_dim, edit_sig(photo))
         if self.previews.get_(k) is None and k not in self._preview_pending:
             self._preview_pending[k] = []
-            self.preview_pool.submit(self._load_preview, photo, max_dim, self._generation)
+            self.preview_pool.submit(self._load_preview, photo, max_dim, self._generation, k)
 
-    def _load_preview(self, photo, max_dim, gen) -> None:
-        bgr, _err = image_loader.load_bgr(photo.display, max_dim)
+    def _load_preview(self, photo, max_dim, gen, k) -> None:
+        rgb = None
+        if k[2]:  # edited: show it the way it will be exported
+            from ..core import develop
+
+            rgb, _err = develop.render_photo(photo, photo.edit, max_dim)
+        else:
+            bgr, _err = image_loader.load_bgr(photo.display, max_dim)
+            if bgr is not None:
+                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         img = None
-        if bgr is not None:
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        if rgb is not None:
             img = Image.fromarray(rgb)
             img.np_rgb = rgb  # lets the viewer resize it without converting back from PIL (~25 ms)
-        self.q.put(("preview", gen, (photo.key, max_dim), img))
+        self.q.put(("preview", gen, k, img))
 
     # ------------------------------------------------------------ main-thread pump
     def _poll(self) -> None:
@@ -199,7 +248,12 @@ class ImageService:
                 if kind == "thumb":
                     if gen != self._generation:
                         continue  # from a folder that's no longer open (its key may exist again in the new one)
+                    img, sig = img
                     self._pending.discard(key)
+                    p = self.lib.by_key.get(key) if self.lib is not None else None
+                    if p is not None and edit_sig(p) != sig:
+                        continue  # edited again while this was loading; a fresh request will follow
+
                     if img is not None:
                         self.thumb_src.put(key, img)
                         changed.append(key)
@@ -226,7 +280,7 @@ class ImageService:
             pass
 
     def has_preview(self, photo, max_dim: Optional[int] = PREVIEW_MAX_DIM) -> bool:
-        return (photo.key, max_dim) in self.previews
+        return (photo.key, max_dim, edit_sig(photo)) in self.previews
 
     def cached_thumb(self, photo) -> Optional[Image.Image]:
         """The grid thumbnail if it's already in memory (used as an instant stand-in while a preview loads)."""
@@ -235,6 +289,18 @@ class ImageService:
     def shutdown(self) -> None:
         self.pool.shutdown()
         self.preview_pool.shutdown(wait=False, cancel_futures=True)
+
+
+def save_edit_thumb(path, img: Image.Image) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        img.convert("RGB").save(tmp, "JPEG", quality=85)
+        tmp.replace(path)
+    except OSError:
+        pass
 
 
 def _fit(img: Image.Image, box: int, box_h: int) -> Image.Image:
