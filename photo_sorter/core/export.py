@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from .file_operations import Journal, Transaction, write_xmp
-from .library import FLAG_PICK, FLAG_REJECT, Library, Photo, PhotoFilter
+from .library import FLAG_PICK, FLAG_REJECT, Library, Photo
 from .organizer import TemplateContext, render, render_folder, sanitize_component
 from . import grouping
 

@@ -23,9 +23,9 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Tuple
 
-from .constants import CACHE_DIRNAME, JOURNAL_DIRNAME, RAW_EXTS, REJECTED_DIRNAME, SIDECAR_EXTS
+from .constants import CACHE_DIRNAME, JOURNAL_DIRNAME, REJECTED_DIRNAME, SIDECAR_EXTS
 
 try:  # optional, cross-platform trash support
     from send2trash import send2trash as _send2trash  # type: ignore

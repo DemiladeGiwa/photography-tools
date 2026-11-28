@@ -194,9 +194,9 @@ class App(tk.Tk):
             f = tk.Frame(side, bg=T.PANEL, cursor="hand2")
             f.pack(fill="x", pady=(px(2), 0))
             i = tk.Label(f, text=icon, bg=T.PANEL, fg=T.MUTE, font=T.font("h1"))
-            i.pack(pady=(px(7), 0))
+            i.pack(pady=(px(5), 0))
             t = tk.Label(f, text=text, bg=T.PANEL, fg=T.MUTE, font=T.font("tiny"))
-            t.pack(pady=(0, px(7)))
+            t.pack(pady=(0, px(5)))
             for w in (f, i, t):
                 w.bind("<Button-1>", lambda e, k=key: self.switch_view(k))
                 w.bind("<Enter>", lambda e, k=key: self._nav_hover(k, True))
@@ -207,7 +207,7 @@ class App(tk.Tk):
         self._indicator_y = 0.0
         self._indicator_h = 0.0
         bottom = tk.Frame(side, bg=T.PANEL)
-        bottom.pack(side="bottom", fill="x", pady=px(10))
+        bottom.pack(side="bottom", fill="x", pady=px(8))
         for text, cmd, tiptext in (("⚙", self.show_settings, "Settings (Ctrl+,)"),
                                    ("?", self.show_shortcuts, "Keyboard shortcuts (?)")):
             b = tk.Label(bottom, text=text, bg=T.PANEL, fg=T.FAINT, font=T.font("h2"), cursor="hand2")

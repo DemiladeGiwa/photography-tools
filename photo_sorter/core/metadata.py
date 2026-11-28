@@ -18,7 +18,7 @@ from typing import Optional
 from .constants import RAW_EXTS
 
 try:
-    from PIL import Image, ExifTags
+    from PIL import Image
 
     HAS_PIL = True
 except ImportError:

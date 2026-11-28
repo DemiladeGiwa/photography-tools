@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -217,14 +217,21 @@ class Source:
     def shape(self):
         return self.data.shape
 
-    def linear(self, rows: slice = slice(None)) -> np.ndarray:
-        a = self.data[rows]
+    def linear(self, rows: slice = slice(None), cols: slice = slice(None)) -> np.ndarray:
+        a = self.data[rows, cols]
         if self.is_raw:
             return a.astype(np.float32) * np.float32(self.gain)
         return _LUT_TO_LIN[a]
 
     def scaled(self, max_dim: int) -> "Source":
-        return Source(image_loader.resize_to_max_dim(self.data, max_dim), self.is_raw, self.full_long_edge, self.gain,
+        d = self.data
+        long_edge = max(d.shape[:2])
+        if long_edge > 3 * max_dim:
+            # Skip most pixels before the area resize: a full-resolution frame shrinks in a few ms this way.
+            step = long_edge // (2 * max_dim)
+            d = d[::step, ::step]
+        d = np.ascontiguousarray(d)
+        return Source(image_loader.resize_to_max_dim(d, max_dim), self.is_raw, self.full_long_edge, self.gain,
                       self.path)
 
 
@@ -403,18 +410,25 @@ class _Guides:
     base_lum: Optional[np.ndarray] = None  # blurred perceptual luminance before highlights/shadows
     clarity: Optional[np.ndarray] = None  # blurred luminance after tone (for clarity)
     haze: Optional[np.ndarray] = None  # blurred dark channel (for dehaze)
-    upscaled: Dict[str, np.ndarray] = field(default_factory=dict)
 
-    def full(self, name: str, out_hw: Tuple[int, int], rows: slice) -> Optional[np.ndarray]:
+    def full(self, name: str, out_hw: Tuple[int, int], rows: slice, cols: slice = slice(None)) -> Optional[np.ndarray]:
+        """The guide map scaled to the output size, for just the block ``rows`` x ``cols``.
+
+        Sampled directly for the block (same result as upscaling the whole map, without allocating a
+        full-resolution copy - that matters for zoomed renders of 40+ MP files).
+        """
         g = getattr(self, name)
         if g is None:
             return None
-        key = f"{name}{out_hw}"
-        up = self.upscaled.get(key)
-        if up is None:
-            up = cv2.resize(g, (out_hw[1], out_hw[0]), interpolation=cv2.INTER_LINEAR)
-            self.upscaled[key] = up
-        return up[rows]
+        H, W = out_hw
+        gh, gw = g.shape[:2]
+        r0, r1, _ = rows.indices(H)
+        c0, c1, _ = cols.indices(W)
+        ys = (np.arange(r0, r1, dtype=np.float32) + 0.5) * np.float32(gh / H) - 0.5
+        xs = (np.arange(c0, c1, dtype=np.float32) + 0.5) * np.float32(gw / W) - 0.5
+        mapx = np.ascontiguousarray(np.broadcast_to(xs[None, :], (len(ys), len(xs))))
+        mapy = np.ascontiguousarray(np.broadcast_to(ys[:, None], (len(ys), len(xs))))
+        return cv2.remap(g, mapx, mapy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
 def _stage_a(lin: np.ndarray, s: EditSettings) -> np.ndarray:
@@ -490,12 +504,12 @@ def compute_guides(src: Source, s: EditSettings) -> _Guides:
 
 
 def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guides, out_hw: Tuple[int, int],
-                   rows: slice, detail_scale: float) -> np.ndarray:
-    """Everything after decoding, for one horizontal band (``lin`` may include overlap rows)."""
+                   rows: slice, detail_scale: float, cols: slice = slice(None)) -> np.ndarray:
+    """Everything after decoding, for one block of the output (``lin`` may include overlap pixels)."""
     lin = _stage_a(lin, s)
     hs = None
     if guides.base_lum is not None:
-        base = guides.full("base_lum", out_hw, rows)
+        base = guides.full("base_lum", out_hw, rows, cols)
         hs = _hs_delta(base, s)
     p = _stage_b(lin, s, is_raw, hs)
 
@@ -518,14 +532,14 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
     # --- presence
     if guides.clarity is not None:
         L = _lum(p)
-        detail = L - guides.full("clarity", out_hw, rows)
+        detail = L - guides.full("clarity", out_hw, rows, cols)
         mid = 1.0 - np.square(np.clip(2.0 * L - 1.0, -1.0, 1.0))
         c = s.clarity / 100.0
         p += ((0.9 if c > 0 else 0.7) * c * detail * mid)[..., None]
     if guides.haze is not None:
         dh = s.dehaze / 100.0
         if dh > 0:
-            t = np.clip(guides.full("haze", out_hw, rows) * (0.85 * dh), 0.0, 0.8)[..., None]
+            t = np.clip(guides.full("haze", out_hw, rows, cols) * (0.85 * dh), 0.0, 0.8)[..., None]
             p = (p - t) / (1.0 - t)
         else:
             a = -dh * 0.35
@@ -549,7 +563,8 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
         H, W = out_hw
         y0 = rows.start or 0
         ys = (np.arange(y0, y0 + p.shape[0], dtype=np.float32) - H / 2.0) / (H / 2.0)
-        xs = (np.arange(W, dtype=np.float32) - W / 2.0) / (W / 2.0)
+        x0 = cols.indices(W)[0]
+        xs = (np.arange(x0, x0 + p.shape[1], dtype=np.float32) - W / 2.0) / (W / 2.0)
         r2 = (ys[:, None] ** 2 + xs[None, :] ** 2) / 2.0
         m = _smoothstep(0.15, 1.0, r2)
         v = s.vignette / 100.0
@@ -565,31 +580,58 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
     return p
 
 
-def develop(src: Source, s: EditSettings, crop: bool = True, strip_px: int = 1_500_000) -> np.ndarray:
-    """Apply ``s`` to ``src``. Returns uint8 RGB (H x W x 3)."""
-    data = apply_geometry(src.data, s, crop=crop)
-    if not src.is_raw and s.without_geometry().is_default:
-        return data.copy() if data is src.data else data
-    work = Source(data, src.is_raw, src.full_long_edge, src.gain, src.path)
+def develop(src: Source, s: EditSettings, crop: bool = True, strip_px: int = 1_500_000,
+            region: Optional[Tuple[int, int, int, int]] = None, oriented: Optional[np.ndarray] = None) -> np.ndarray:
+    """Apply ``s`` to ``src``. Returns uint8 RGB (H x W x 3).
+
+    ``region`` = (y0, y1, x0, x1) in output pixels renders just that part, exactly as it looks in the
+    whole picture (local adjustments and the vignette still see the full frame) - used for 100% zoom.
+    ``oriented`` = ``orient(src.data, s)`` computed earlier, to skip re-rotating a big frame.
+    """
+    data = oriented if oriented is not None else orient(src.data, s)
+    if crop and s.crop:
+        x0, y0, x1, y1 = crop_box(data.shape[1], data.shape[0], s.crop)
+        data = data[y0:y1, x0:x1]
     out_h, out_w = data.shape[:2]
+    if region is None:
+        ry0, ry1, rx0, rx1 = 0, out_h, 0, out_w
+    else:
+        ry0, ry1 = max(0, min(out_h - 1, int(region[0]))), max(1, min(out_h, int(region[1])))
+        rx0, rx1 = max(0, min(out_w - 1, int(region[2]))), max(1, min(out_w, int(region[3])))
+        ry1, rx1 = max(ry1, ry0 + 1), max(rx1, rx0 + 1)
+    if not src.is_raw and s.without_geometry().is_default:
+        return np.array(data[ry0:ry1, rx0:rx1], copy=True)
+    work = Source(data, src.is_raw, src.full_long_edge, src.gain, src.path)
     # Pixel scale of this render compared with the original (radii are defined at full resolution).
     detail_scale = max(src.data.shape[:2]) / max(1.0, float(src.full_long_edge))
     detail_scale = max(0.15, min(1.0, detail_scale))
     guides = compute_guides(work, s)
-    out = np.empty((out_h, out_w, 3), dtype=np.uint8)
-    band = max(64, strip_px // max(1, out_w))
-    margin = 0
-    if s.sharpen or s.denoise or s.color_denoise:
-        margin = 16
-    for y0 in range(0, out_h, band):
-        y1 = min(out_h, y0 + band)
+    out = np.empty((ry1 - ry0, rx1 - rx0, 3), dtype=np.uint8)
+    band = max(64, strip_px // max(1, rx1 - rx0))
+    margin = 16 if (s.sharpen or s.denoise or s.color_denoise) else 0
+    b0, b1 = max(0, rx0 - margin), min(out_w, rx1 + margin)
+    for y0 in range(ry0, ry1, band):
+        y1 = min(ry1, y0 + band)
         a0, a1 = max(0, y0 - margin), min(out_h, y1 + margin)
-        lin = work.linear(slice(a0, a1))
-        p = _process_strip(lin, s, work.is_raw, guides, (out_h, out_w), slice(a0, a1), detail_scale)
-        p = p[y0 - a0: y0 - a0 + (y1 - y0)]
+        lin = work.linear(slice(a0, a1), slice(b0, b1))
+        p = _process_strip(lin, s, work.is_raw, guides, (out_h, out_w), slice(a0, a1), detail_scale, slice(b0, b1))
+        p = p[y0 - a0: y0 - a0 + (y1 - y0), rx0 - b0: rx0 - b0 + (rx1 - rx0)]
         np.clip(p, 0.0, 1.0, out=p)
-        out[y0:y1] = (p * 255.0 + 0.5).astype(np.uint8)
+        out[y0 - ry0:y1 - ry0] = (p * 255.0 + 0.5).astype(np.uint8)
     return out
+
+
+def output_size(src: Source, s: EditSettings, full: bool = True) -> Tuple[int, int]:
+    """(width, height) of the developed picture: at full resolution (``full``) or at ``src``'s size."""
+    h, w = src.data.shape[:2]
+    if s.rotate % 2:
+        w, h = h, w
+    k = src.full_long_edge / max(1, max(w, h)) if full else 1.0
+    W, H = int(round(w * k)), int(round(h * k))
+    if s.crop:
+        x0, y0, x1, y1 = crop_box(W, H, s.crop)
+        return x1 - x0, y1 - y0
+    return W, H
 
 
 def _crop_frac(s: EditSettings) -> float:

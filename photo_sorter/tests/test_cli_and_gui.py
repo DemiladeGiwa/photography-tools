@@ -135,6 +135,20 @@ def test_gui_edit_screen(shoot, monkeypatch, tmp_path):
     assert first.edit.get("crop")
     app.decide_flag("pick")  # keys and decisions work in Edit too
     assert first.flag == "pick"
+    # 100% zoom renders the visible part at full resolution
+    ed.set_zoom(1.0)
+    pump(200, lambda: ed.zoom_img is not None and ed._zoom_req_key is None)
+    assert ed.zoom == 1.0 and ed.zoom_img is not None and ed.zoom_img[0] is not None
+    W, H = ed.canvas.winfo_width(), ed.canvas.winfo_height()
+    FW, FH = ed._full_size()
+    assert ed.zoom_img[3].shape[1] == min(W, FW) or abs(ed.zoom_img[3].shape[1] - min(W, FW)) <= 2
+    ed.on_slider("shadows", 30, False)  # dragging while zoomed re-renders just that area
+    pump(200, lambda: ed._zoom_req_key is None)
+    ed.on_slider("shadows", 30, True)
+    ed.zoom_step(1)
+    assert ed.zoom == 2.0
+    ed.toggle_zoom()
+    assert ed.zoom is None
     ed.copy_settings()
     ed.navigate(1)
     pump(200, lambda: ed.rgb is not None and ed.photo is not first)

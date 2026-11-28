@@ -41,7 +41,7 @@ Hard rule: **core must never import gui.** GUI calls long work through `App.run_
 | `cache.py` | SQLite `SignatureCache` keyed `name|size|mtime` |
 | `metadata.py`, `image_loader.py` | EXIF (exifread/Pillow), RAW/HEIC/standard decoding (`load_bgr`, `bgr_to_pil`, `encode_jpeg`) |
 | `stats.py`, `html_report.py` | Insights numbers; HTML contact sheet |
-| `develop.py` | Non-destructive editing. `EditSettings` (slider values + crop/rotate/straighten; `to_json` stores only non-defaults; `from_json` tolerates unknown keys and clamps), `SLIDERS` (drives the UI), `Source` (compact uint8 sRGB or uint16 linear RAW + gain), `load_photo_source` (RAW via rawpy 16-bit linear, half size when enough; falls back to the companion JPEG), `develop()` (geometry → WB/exposure in linear → local highlights/shadows from low-res guide maps → perceptual + soft shoulder for RAW → whites/blacks/contrast → NR → clarity/dehaze → vibrance/saturation/B&W → vignette → sharpening; processed in horizontal strips), `render_photo`, `auto_tone`, `auto_white_balance`, `merge` (paste only some keys) |
+| `develop.py` | Non-destructive editing. `EditSettings` (slider values + crop/rotate/straighten; `to_json` stores only non-defaults; `from_json` tolerates unknown keys and clamps), `SLIDERS` (drives the UI), `Source` (compact uint8 sRGB or uint16 linear RAW + gain), `load_photo_source` (RAW via rawpy 16-bit linear, half size when enough; falls back to the companion JPEG), `develop(region=, oriented=)` (a `region` renders just part of the output, identical to the same pixels of a whole render: guide maps are sampled per block with `cv2.remap`; geometry → WB/exposure in linear → local highlights/shadows from low-res guide maps → perceptual + soft shoulder for RAW → whites/blacks/contrast → NR → clarity/dehaze → vibrance/saturation/B&W → vignette → sharpening; processed in horizontal strips), `output_size`, `render_photo`, `auto_tone`, `auto_white_balance`, `merge` (paste only some keys) |
 | `updates.py` | Reads `__version__` from `main` on GitHub, HEADs the matching installer in `download/`; never downloads anything itself |
 
 ## 4. GUI modules (`photo_sorter/gui/`)
@@ -50,7 +50,7 @@ Hard rule: **core must never import gui.** GUI calls long work through `App.run_
 | --- | --- |
 | `app.py` | `App` (root window): nav, `views` dict {welcome, import, cull, groups, auto, insights, organize, export, history}, `switch_view` (falls back to welcome), clickable top-bar counts (`show_flag_filter`), decisions (`decide_flag/rating/label`, undo stack), `run_task(label, work(progress, stop), on_done, on_error)`, toasts, settings, `save_selected_as_jpg`, `_targets()` (current view's selection) |
 | `cull_view.py` | Filters (incl. *Only edited*), grid/loupe/compare modes, context menu (incl. Edits › Auto tone / Copy / Paste / Remove), `show_similar` |
-| `edit_view.py` | Edit screen. `_Renderer` = one background thread (decode at `WORK_DIM` 1800 px, render latest request only; ~900 px proxy while dragging, full preview 260 ms after). Toolbar (before/after, crop, clipping, Save JPG), histogram, sliders, crop overlay + handles, filmstrip of the Cull grid order, undo/redo history per photo, copy/paste/sync (`PASTE_KEYS` = everything but geometry). Each commit stores `photo.edit` via `Library.set_edit`; the final render becomes the grid thumbnail |
+| `edit_view.py` | Edit screen. `_Renderer` = one background thread (decode at `WORK_DIM` 1800 px, render latest request only; ~900 px proxy while dragging, full preview 260 ms after). Toolbar (before/after, crop, clipping, Save JPG), histogram, sliders, crop overlay + handles, filmstrip of the Cull grid order, undo/redo history per photo, copy/paste/sync (`PASTE_KEYS` = everything but geometry). 100% zoom: `set_zoom`/`_display_zoom` composite an enlarged stand-in from the screen render with the latest sharp render of the visible box (`_Renderer` zoom slot: loads and caches the full-resolution `Source` + rotated frame per photo, `develop(region=…)`, scaled by the zoom); navigator in the corner; full-res prefetch once zooming has been used. Each commit stores `photo.edit` via `Library.set_edit`; the final render becomes the grid thumbnail |
 | `widgets.py` | `EditSlider` (drag, Shift = fine, double-click reset, click value to type, gradient tracks for temp/tint), `Histogram` (RGB + luminance, clip corners), `IconButton` |
 | `jpg_dialog.py` | Save as JPG options (folder, size, quality, rename, apply edits, EXIF), remembered in `settings["jpg_opts"]` |
 | `keys.py` | `SHORTCUTS` (the `?` list) and `handle_key` (global key handler) |
@@ -103,7 +103,7 @@ Tk runs on the main thread only. `run_task` starts a worker thread and marshals 
 
 ## 8b. Tests
 
-`photo_sorter/tests/` (88 tests, run `python -m pytest`; on Linux `xvfb-run -a python -m pytest -q`). `conftest.py` provides `make_scene`, `write_jpeg`, and the `shoot` fixture (3-frame burst with one blur, 2-frame burst, a single; returns `(folder, truth)`). GUI smoke tests are in `test_cli_and_gui.py` (incl. the Edit screen). `test_develop.py` covers the edit engine (identity with no edits, slider directions, geometry, strips = single pass, auto tone/WB, persistence + JPG export).
+`photo_sorter/tests/` (89 tests, run `python -m pytest`; on Linux `xvfb-run -a python -m pytest -q`). `conftest.py` provides `make_scene`, `write_jpeg`, and the `shoot` fixture (3-frame burst with one blur, 2-frame burst, a single; returns `(folder, truth)`). GUI smoke tests are in `test_cli_and_gui.py` (incl. the Edit screen). `test_develop.py` covers the edit engine (identity with no edits, slider directions, geometry, strips = single pass, region render = same pixels of the whole render, auto tone/WB, persistence + JPG export).
 
 ## 9. Known weak spots and improvement backlog
 
@@ -114,7 +114,7 @@ Ordered roughly by value:
 3. **`gui/app.py` (~865 lines) is still big.** `views.py` was split in 4.3 and keys moved to `keys.py`; the task runner and decision methods could move next.
 4. ~~Save as JPG options~~ (done in 4.4).
 5. **Updates are checked, not installed.** 4.4 checks GitHub and links to the installer; a silent download + run of the Setup.exe could follow.
-5b. **Editing:** no 100% zoom in Edit (judge sharpening/noise in the loupe after editing), no local brushes/gradients, no tone curve/HSL panels, no camera profiles (RAW uses one neutral rendering for every camera). Edits are not written to XMP for Lightroom (its sliders don't map 1:1).
+5b. **Editing:** no local brushes/gradients, no tone curve/HSL panels, no camera profiles (RAW uses one neutral rendering for every camera). Edits are not written to XMP for Lightroom (its sliders don't map 1:1).
 6. **Group quality** is good on bursts but untested on large, varied real shoots; consider a labelled regression set and threshold tuning.
 7. **Video, HEIC edge cases, very large (>20k) folders** are lightly tested.
 8. **Settings dialog** lacks export defaults, thumbnail cache location, and theme options.

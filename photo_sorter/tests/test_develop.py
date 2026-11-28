@@ -148,3 +148,20 @@ def test_edits_persist_and_apply_on_jpg_export(tmp_path):
     lib2.save_state()
     assert "e" not in lib2._read_state()["decisions"].get(a2.key, {})
     lib2.close()
+
+
+def test_region_render_matches_the_whole_picture():
+    rgb = (make_scene(9)[:, :, ::-1]).astype(np.uint8)
+    src = _src(rgb)
+    s = dv.EditSettings(exposure=0.4, highlights=-50, shadows=40, clarity=35, dehaze=15, vignette=-40, sharpen=70,
+                        denoise=20, color_denoise=30, straighten=4, crop=(0.05, 0.1, 0.95, 0.9))
+    whole = dv.develop(src, s).astype(int)
+    h, w = whole.shape[:2]
+    y0, y1, x0, x1 = h // 4, h // 2, w // 3, w - 7
+    part = dv.develop(src, s, region=(y0, y1, x0, x1), oriented=dv.orient(src.data, s)).astype(int)
+    assert part.shape[:2] == (y1 - y0, x1 - x0)
+    assert np.abs(whole[y0:y1, x0:x1] - part).max() <= 1
+    assert dv.output_size(src, s, full=True) == (w, h)
+    # unedited JPEG: the region is just the pixels
+    plain = dv.develop(src, dv.EditSettings(), region=(10, 20, 30, 50))
+    assert np.array_equal(plain, rgb[10:20, 30:50])

@@ -18,10 +18,9 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import grouping, metadata
-from .constants import ALL_EXTS
 from .file_operations import Journal, Transaction
 from .library import Photo, discover
 from .organizer import TemplateContext, render, render_folder, sanitize_component

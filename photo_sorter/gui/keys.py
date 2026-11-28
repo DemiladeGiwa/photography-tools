@@ -19,7 +19,9 @@ SHORTCUTS = [
     ("C", "Compare selected photos (2-4)"), ("Tab", "Next photo in Compare"), ("Esc", "Back to the grid"),
     ("Ctrl+Click / Shift+Click", "Select several photos"), ("Ctrl+A", "Select all"),
     ("E  or  D", "Edit the photo (exposure, colour, crop…)"), ("A / W", "Edit: Auto tone / Auto white balance"),
-    ("\\", "Edit: before / after"), ("R", "Edit: crop tool"), ("V", "Edit: black & white"),
+    ("\\", "Edit: before / after"), ("Z / Space / click", "Edit: fit ↔ 100% (drag to move)"),
+    ("+ / −  or scroll", "Edit: zoom in / out (50% – 400%)"),
+    ("R", "Edit: crop tool"), ("V", "Edit: black & white"),
     ("Ctrl+Shift+C / V", "Copy / paste edits"),
     ("Ctrl+Z", "Undo last decision (or edit, in Edit)"), ("Ctrl+O", "Open folder"), ("Ctrl+F", "Search"),
     ("Ctrl+I", "Import from card"), ("Ctrl+J", "Save selected as JPG"), ("F5", "Analyse"), ("F11", "Full screen"),
@@ -173,6 +175,12 @@ def _edit_key(app, ks: str) -> None:
         ed.navigate(1)
     elif ks == "backslash":
         ed.toggle_before()
+    elif low == "z" or (ks == "space" and not ed.crop_mode):
+        ed.toggle_zoom()
+    elif ks in ("plus", "equal", "KP_Add"):
+        ed.zoom_step(1)
+    elif ks in ("minus", "underscore", "KP_Subtract"):
+        ed.zoom_step(-1)
     elif low == "r":
         ed.toggle_crop()
     elif low == "a":

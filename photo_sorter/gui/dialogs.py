@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import os
 import platform
-import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from .. import __version__
 from ..core import analysis

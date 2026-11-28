@@ -6,7 +6,6 @@ import os
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
 
 from .. import __version__
 from ..core.constants import ALL_EXTS
@@ -23,6 +22,7 @@ TIPS = [
     "Every move, rename and delete can be undone from History.",
     "Press E to edit a photo: Auto fixes the lighting, and RAW files keep their full highlight detail.",
     "Edits never touch your originals. They're applied when you save JPGs (Ctrl+J).",
+    "In Edit, click the photo to see it at 100% - exactly as it will export - and check sharpening and noise.",
     "Right-click a selection › Edits › Auto tone to brighten a whole set of RAW files at once.",
 ]
 
