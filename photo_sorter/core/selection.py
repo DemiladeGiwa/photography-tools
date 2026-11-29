@@ -31,6 +31,7 @@ class CullOptions:
     min_quality: float = 65.0  # threshold / singles in best_of_groups
     max_per_group: int = 1  # diversity limit for top_n / top_percent (0 = unlimited)
     reject_blurry: bool = True  # reject frames classified "Blurry"
+    reject_face_soft: bool = False  # reject frames where the main face's eyes are out of focus
     reject_group_extras: bool = True  # reject non-best frames of a group
     reject_unpicked: bool = False  # everything not picked becomes rejected
     respect_manual: bool = True
@@ -75,6 +76,8 @@ def plan_auto_cull(lib: Library, opts: CullOptions, scope: Optional[Sequence[Pho
         plan.reasons[p.key] = "Not selected"
 
     hard_blurry = {p.key for p in photos if opts.reject_blurry and p.blur and p.blur.label == "Blurry"}
+    face_soft = {p.key for p in photos if opts.reject_face_soft and p.face_soft and p.key not in hard_blurry}
+    hard_blurry |= face_soft
     picks: List[Photo] = []
 
     if opts.strategy == "best_of_groups":
@@ -136,7 +139,11 @@ def plan_auto_cull(lib: Library, opts: CullOptions, scope: Optional[Sequence[Pho
 
     for k in hard_blurry:
         p = lib.by_key[k]
-        set_flag(p, FLAG_REJECT, f"Blurry (sharpness {p.sharpness_score:.0f}, threshold {lib.settings.blur_threshold:.0f})")
+        if k in face_soft:
+            set_flag(p, FLAG_REJECT, f"Focus missed the face (eyes {p.face_focus or 0:.0f})")
+        else:
+            set_flag(p, FLAG_REJECT,
+                     f"Blurry (sharpness {p.sharpness_score:.0f}, threshold {lib.settings.blur_threshold:.0f})")
 
     if opts.reject_unpicked:
         for p in editable:

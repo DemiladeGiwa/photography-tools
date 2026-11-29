@@ -1,8 +1,8 @@
-# Photography Tools (v4.4)
+# Photography Tools (v4.5)
 
 **[Download the Windows installer (v4.3.0)](https://github.com/DemiladeGiwa/photography-tools/raw/main/download/PhotographyTools-4.3.0-Setup.exe)** · no Python needed. Windows may warn that the app isn't code-signed: click **More info › Run anyway**.
 
-A fast desktop app for getting through a shoot. You can cull it, find bursts and duplicates, auto-pick the keepers, fix the lighting and crop (RAW files included), sort everything into folders and deliver JPEGs or hand the result to Lightroom, all from one window.
+A fast desktop app for getting through a shoot. You can cull it (with face and eye-focus checks), find bursts and duplicates, auto-pick the keepers, edit and crop (RAW files included, with Lightroom-style looks), sort everything into folders, deliver JPEGs or a client proofing gallery, or hand the result to Lightroom, all from one window.
 
 Open a folder and it's analysed once in the background. Every screen then works from that same analysis and the same decisions. The results are cached, so reopening a folder is instant.
 
@@ -32,7 +32,9 @@ Your settings, recent folders, analysis caches, decisions and edits are stored o
 * **Portable folder / existing exe:** unzip `PhotographyTools-<version>-update.zip`, run `Update-PhotographyTools.bat` and give it the folder your current `PhotographyTools.exe` is in. Close the app first.
 * **Finding out about updates:** Settings › *Check for updates* (also checked once a day on start; turn it off in Settings). It compares with the version on GitHub and links to the new installer once it's in `download/`.
 
-Going from 4.3 to 4.4 changes nothing you've saved. The edits added in 4.4 are stored in the same decisions file, next to your picks and stars.
+Going from 4.3 or 4.4 to 4.5 changes nothing you've saved. Edits are stored in the same decisions file as your picks and stars. The first time you open each folder after updating to 4.5 it's re-analysed once in the background (to find faces); your decisions and edits are kept.
+
+* **One-click:** from 4.5 on, when an update is available the app offers **Update now**. It downloads the new installer, checks it's a complete Windows program, installs it quietly over your copy and starts it again.
 
 Select photos and press **Ctrl+J** (or right-click > *Save as JPG*) to write JPEGs from RAW or any other format, with your edits. You choose the size, quality and folder.
 
@@ -53,12 +55,13 @@ Install / update dependencies with `pip install -r requirements.txt` (inside `.v
 | --- | --- |
 | **Import** | Copies a memory card (found automatically) into your library, sorted into dated folders. RAW+JPEG pairs stay together, and anything already imported is skipped, so re-inserting a card is safe. It checks free space first and verifies every copy. |
 | **Cull** | A thumbnail grid that stays fast with thousands of photos. Filter by flag, stars, colour label, blur or groups, or search. The inspector on the right shows the scores, *why* a photo scored that way, a histogram, EXIF and its group. Space opens the loupe (zoom, focus map, clipping warning); C compares 2-4 photos side by side with synced zoom. |
-| **Edit** | Lightroom-style develop sliders: white balance, exposure, contrast, highlights, shadows, whites, blacks, clarity, dehaze, vibrance, saturation, sharpening, noise reduction, vignette, black & white, plus crop, straighten, rotate and flip. **Auto** sets the lighting in one click and **Auto WB** removes colour casts. RAW files (CR2, NEF, ARW, DNG…) are developed from the sensor data in 16-bit, so highlights can be recovered. Live histogram, before/after (`\`), clipping view (`K`), **100% zoom** rendered from the full-resolution file (click, `Z` or `Space`), undo/redo, copy/paste/sync settings. Nothing touches the originals: edits are applied when you save JPGs. |
+| **Edit** | Lightroom-style develop sliders: white balance, exposure, contrast, highlights, shadows, whites, blacks, clarity, dehaze, vibrance, saturation, sharpening, noise reduction, vignette, black & white, colour mixer (HSL), colour grading and grain, plus crop, straighten (with auto **Level**), rotate and flip. **Looks**: ten built-in styles plus your own, previewed by hovering, applied to one photo or a whole selection. **Auto** sets the lighting in one click and **Auto WB** removes colour casts. RAW files (CR2, NEF, ARW, DNG…) are developed from the sensor data in 16-bit, so highlights can be recovered. Live histogram, before/after (`\`), clipping view (`K`), **100% zoom** rendered from the full-resolution file (click, `Z` or `Space`), undo/redo, copy/paste/sync settings. Nothing touches the originals: edits are applied when you save JPGs. |
+| **Faces** | Not a screen, but everywhere: faces are found in every photo and the eyes' sharpness is measured, so portraits are judged on their eyes. Filters *Only with people* and *Focus missed the face*, a SOFT FACE badge, face boxes in the loupe's focus map (`H`), and Auto-Cull can reject photos where focus missed the face. |
 | **Groups** | Bursts, similar shots and duplicates, each with its best frame marked. Click a group's header to select all of it. "Keep best of every group" picks the best frame and rejects the rest in one go. |
 | **Auto-Cull** | Choose a genre preset, a strategy (best of each group, top N, top %, or above a score) and what to reject. You see the result count live before applying. Nothing moves: it only sets flags you can review. |
 | **Insights** | Keeper rate, picks, blur count and average quality, with animated charts of when you shot, quality and sharpness spread, cameras, lenses, focal lengths, apertures, ISO and shutter speeds. Each chart shows what you kept against what you shot. |
 | **Organise** | Sort into folders and rename from templates, e.g. `{YYYY}/{YYYY}-{MM}-{DD}`, `{date} Event {event}`, `{camera}`, `{flag}`, `{rating}`, `{group}`, with renames like `{YYYY}{MM}{DD}_{seq:4}`. Every change is previewed first. **Flatten subfolders** moves everything back up into one folder (this replaces the old PowerShell script). |
-| **Export** | Copy or move picks (with their RAW/JPEG partners and sidecars) and write XMP ratings for Lightroom / Capture One / Bridge. Move rejects to `_Rejected` or the Recycle Bin. Make an HTML contact sheet, a CSV, a file list, or copy the names for Lightroom's filter. |
+| **Export** | **Client proofing gallery**: a web page your client opens in any browser to heart favourites; import their list back as picks, a label or stars. Copy or move picks (with their RAW/JPEG partners and sidecars) and write XMP ratings for Lightroom / Capture One / Bridge. Move rejects to `_Rejected` or the Recycle Bin. Make an HTML contact sheet, a CSV, a file list, or copy the names for Lightroom's filter. |
 | **History** | Every file operation is journaled, and you can undo any of them here. |
 
 ## Keyboard
@@ -78,6 +81,13 @@ Right-click a selection in Cull › **Edits** to Auto-tone, paste or remove edit
 * **Auto** measures the photo through the same pipeline: it sets exposure from the log-average brightness, then highlights/shadows from what's near the ends, whites/blacks so the ends just reach (but don't clip) pure white/black, and contrast from how flat the scene is.
 * Big exports are processed in strips, so a full-size 30 MP RAW needs a few hundred MB of memory.
 * At 100% the editor renders only the part you can see, from the full-resolution file, through the same pipeline as an export (local adjustments and the vignette still see the whole frame), so what you see zoomed in is pixel-for-pixel what you'll get.
+
+## How face and eye focus work
+
+* Faces are found with OpenCV's YuNet detector (a 230 KB model bundled with the app, MIT licence, ~30 ms per photo). It gives each face's box and eye positions.
+* The band across both eyes is levelled and measured with the same edge-steepness sharpness as the whole photo. The main (largest) face's eye sharpness counts for 60% of a photo's sharpness (75% with the Portrait profile, 45% Action, not at all with Landscape).
+* A face counts as "soft" below 45. Faces smaller than ~40 px between the eyes (at analysis size) are found but not judged.
+* There is **no closed-eye detection**: reliable blink detection needs a trained model, and a heuristic that's often wrong would cost more time than it saves.
 
 ## How the analysis works
 
@@ -124,7 +134,9 @@ photo_sorter/
     analysis.py       one decode per photo -> every signal + thumbnail, cached
     blur_detector.py  edge-steepness sharpness, focus map, motion detection
     exposure.py       exposure scoring        scoring.py   combined quality
-    develop.py        non-destructive editing: sliders, Auto tone/WB, crop, RAW development
+    develop.py        non-destructive editing: sliders, colour mixer, grading, grain, Auto tone/WB, Level, crop, RAW
+    looks.py          edit presets (built-in + yours)     faces.py   face detection + eye focus (models/)
+    proofing.py       client proofing gallery + importing the client's selection
     grouping.py       bursts / similar / duplicates      selection.py  auto-cull
     organizer.py      folder + rename templates, flatten
     export.py         copy/move, XMP, rejects, CSV        html_report.py  contact sheet

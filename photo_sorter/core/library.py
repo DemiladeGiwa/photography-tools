@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 from . import analysis as an
-from . import blur_detector, exposure, grouping, scoring
+from . import blur_detector, exposure, faces as face_mod, grouping, scoring
 from .cache import SignatureCache
 from .constants import (ALL_EXTS, CACHE_DIRNAME, RAW_EXTS, SKIP_DIR_NAMES, STATE_FILE_NAME)
 from .file_operations import read_xmp
@@ -144,6 +144,24 @@ class Photo:
         if self.data and self.data.get("blur"):
             return float(self.data["blur"].get("composite_score", 0.0))
         return 0.0
+
+    @property
+    def faces(self) -> Optional[list]:
+        """Detected faces (see faces.py), [] if none, None if not measured."""
+        return self.data.get("faces") if self.data else None
+
+    @property
+    def face_count(self) -> int:
+        return len(self.faces or [])
+
+    @property
+    def face_focus(self) -> Optional[float]:
+        return face_mod.face_focus(self.faces)
+
+    @property
+    def face_soft(self) -> bool:
+        """The main face's eyes are out of focus."""
+        return bool(self.quality and "face_soft" in self.quality.tags)
 
     @property
     def aspect(self) -> float:
@@ -345,7 +363,7 @@ class Library:
         p.quality = scoring.compute_quality(
             b, p.data.get("exposure"),
             sharpness_weight=s.sharpness_weight, exposure_weight=s.exposure_weight,
-            focus_profile=s.focus_profile,
+            focus_profile=s.focus_profile, face_focus=face_mod.face_focus(p.data.get("faces")),
         )
         p.blur = blur_detector.classify(b, s.blur_threshold, s.focus_profile) if b else None
 
@@ -382,6 +400,7 @@ class Library:
             phash=d.get("phash"), dhash=d.get("dhash"), ephash=d.get("ephash"), edhash=d.get("edhash"),
             tiny=an.tiny_from_b64(d.get("tiny")), hist=an.hist_from_b64(d.get("hist")),
             sharpness=p.composite_sharpness, exposure=p.exposure_score, quality=p.quality_score,
+            face_focus=p.face_focus,
         )
 
     def find_similar(self, target: "Photo", limit: int = 80, min_similarity: float = 0.42) -> List[tuple]:
@@ -604,7 +623,8 @@ class Library:
 
     def counts(self) -> Dict[str, int]:
         c = {"total": len(self.photos), "picks": 0, "rejects": 0, "unflagged": 0, "rated": 0,
-             "blurry": 0, "groups": len(self.groups), "errors": 0, "analyzed": 0, "edited": 0}
+             "blurry": 0, "groups": len(self.groups), "errors": 0, "analyzed": 0, "edited": 0, "faces": 0,
+             "face_soft": 0}
         for p in self.photos:
             if p.flag == FLAG_PICK:
                 c["picks"] += 1
@@ -622,6 +642,10 @@ class Library:
                 c["analyzed"] += 1
             if p.edited:
                 c["edited"] += 1
+            if p.face_count:
+                c["faces"] += 1
+            if p.face_soft:
+                c["face_soft"] += 1
         return c
 
     def thumbnail_bytes(self, p: Photo) -> Optional[bytes]:
@@ -640,6 +664,8 @@ class PhotoFilter:
     only_best: bool = False
     hide_non_best: bool = False
     only_edited: bool = False
+    only_faces: bool = False
+    only_face_soft: bool = False
     min_quality: float = 0.0
     text: str = ""
     folder: Optional[str] = None
@@ -667,6 +693,10 @@ class PhotoFilter:
             return False
         if self.only_edited and not p.edited:
             return False
+        if self.only_faces and not p.face_count:
+            return False
+        if self.only_face_soft and not p.face_soft:
+            return False
         if self.min_quality and p.quality_score < self.min_quality:
             return False
         if self.folder is not None and p.rel_dir != self.folder:
@@ -685,6 +715,7 @@ SORT_KEYS: Dict[str, Callable[[Photo], object]] = {
     "Quality (best first)": lambda p: -p.quality_score,
     "Sharpness (best first)": lambda p: -p.sharpness_score,
     "Exposure (best first)": lambda p: -p.exposure_score,
+    "Eye focus (best first)": lambda p: (p.face_focus is None, -(p.face_focus or 0.0)),
     "Rating (high first)": lambda p: (-p.rating, p.capture_time or datetime.max),
     "Group": lambda p: (p.group_id is None, p.group_id or 0, not p.is_best, p.capture_time or datetime.max),
 }

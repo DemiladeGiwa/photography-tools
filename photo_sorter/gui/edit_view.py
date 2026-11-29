@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from ..core import develop as dv
+from ..core import looks as lk
 from ..core.library import FLAG_PICK, FLAG_REJECT, Photo
 from . import theme as T
 from .images import save_edit_thumb
@@ -168,6 +169,7 @@ class EditView(tk.Frame):
         self._drag = None
         self._last_edit: Optional[dict] = None  # settings of the photo edited before this one ("Previous")
         self._tk_img = None
+        self._preview_settings: Optional[dv.EditSettings] = None  # a look being previewed (hover)
         # 100% zoom: None = fit to window, else screen px per full-resolution px
         self.zoom: Optional[float] = None
         self.zoom_center = (0.5, 0.5)  # middle of the view, as a fraction of the picture
@@ -289,10 +291,18 @@ class EditView(tk.Frame):
         T.Segmented(body, self.treatment, [("color", "Colour"), ("bw", "Black & white")], command=self._treatment,
                     bg=T.PANEL).pack(anchor="w", padx=px(14), pady=(px(8), 0))
 
+        self._build_looks(body)
         groups: Dict[str, List[dv.Slider]] = {}
         for sl in dv.SLIDERS:
             groups.setdefault(sl.group, []).append(sl)
-        for group, sliders in groups.items():
+        order = ["White balance", "Light", "Presence", "Colour mixer", "Colour grading", "Detail", "Effects", "Crop"]
+        for group in order + [g for g in groups if g not in order]:
+            if group == "Colour mixer":
+                self._build_mixer(body)
+                continue
+            sliders = groups.get(group, [])
+            if not sliders:
+                continue
             sec = self._section(body, group, [sl.key for sl in sliders])
             if group == "Crop":
                 self._build_crop_controls(sec)
@@ -303,6 +313,65 @@ class EditView(tk.Frame):
         tk.Label(body, text="Edits never change your original files. They're applied when you save JPGs "
                             "(Ctrl+J or Export).", bg=T.PANEL, fg=T.FAINT, font=T.font("tiny"), justify="left",
                  anchor="w", wraplength=px(260)).pack(fill="x", padx=px(14), pady=(px(14), px(16)))
+
+    def _build_looks(self, body: tk.Frame) -> None:
+        sec = self._section(body, "Looks", list(lk.CREATIVE_KEYS))
+        self.looks_box = tk.Frame(sec, bg=T.PANEL)
+        self.looks_box.pack(fill="x")
+        self._preview_settings: Optional[dv.EditSettings] = None
+        self.populate_looks()
+
+    def populate_looks(self) -> None:
+        for w in self.looks_box.winfo_children():
+            w.destroy()
+        user = lk.load_user_looks()
+        names = lk.look_names()
+        cols = 2
+        for c in range(cols):
+            self.looks_box.columnconfigure(c, weight=1, uniform="looks")
+        for i, name in enumerate(names + ["+  Save current…"]):
+            mine = name in user
+            chip = tk.Label(self.looks_box, text=name, bg=T.SURF, fg=T.TEXT if not name.startswith("+") else T.ACC,
+                            font=T.font("small"), padx=px(6), pady=px(4), cursor="hand2", anchor="w")
+            chip.grid(row=i // cols, column=i % cols, sticky="ew", padx=(0, px(3)), pady=(0, px(3)))
+            if name.startswith("+"):
+                chip.bind("<Button-1>", lambda e: self.save_look())
+                T.tip(chip, "Save the current colour and tone settings as a look you can reuse (crop and rotation "
+                            "aren't included)")
+            else:
+                chip.bind("<Button-1>", lambda e, n=name: self.apply_look(n))
+                chip.bind("<Enter>", lambda e, n=name, c=chip: (c.configure(bg=T.SURF2), self._preview_look(n)))
+                chip.bind("<Leave>", lambda e, c=chip: (c.configure(bg=T.SURF), self._end_preview()))
+                if mine:
+                    chip.configure(fg=T.ACC)
+                    chip.bind("<Button-3>", lambda e, n=name: self._look_menu(e, n))
+                    T.tip(chip, "Your look. Hover to preview, click to apply, right-click to delete.")
+
+    def _build_mixer(self, body: tk.Frame) -> None:
+        sec = self._section(body, "Colour mixer", list(dv.HSL_KEYS))
+        self.mix_kind = tk.StringVar(value="sat")
+        T.Segmented(sec, self.mix_kind, [("hue", "Hue"), ("sat", "Saturation"), ("lum", "Luminance")],
+                    command=self._show_mix_kind, bg=T.PANEL, compact=True).pack(anchor="w", pady=(0, px(6)))
+        self.mix_frames: Dict[str, tk.Frame] = {}
+        for kind in ("hue", "sat", "lum"):
+            f = tk.Frame(sec, bg=T.PANEL)
+            self.mix_frames[kind] = f
+            for key, label, _c, _col in dv.BANDS:
+                k = f"{kind}_{key}"
+                tip = {"hue": f"Shift {label.lower()}s towards their neighbouring colours",
+                       "sat": f"More or less colourful {label.lower()}s",
+                       "lum": f"Lighter or darker {label.lower()}s (in black & white too)"}[kind]
+                w = EditSlider(f, k, label, -100, 100, 1, "{:+.0f}", self.on_slider, tip=tip)
+                w.pack(fill="x")
+                self.sliders[k] = w
+        self._show_mix_kind()
+
+    def _show_mix_kind(self) -> None:
+        for kind, f in self.mix_frames.items():
+            if kind == self.mix_kind.get():
+                f.pack(fill="x")
+            else:
+                f.pack_forget()
 
     def _section(self, parent, title: str, keys: List[str]) -> tk.Frame:
         head = tk.Frame(parent, bg=T.PANEL)
@@ -336,6 +405,8 @@ class EditView(tk.Frame):
                                    ("⟳", lambda: self.rotate(1), "Rotate right"),
                                    ("⇋", self.flip, "Flip horizontally")):
             IconButton(r, text, cmd, tiptext, font="h3", padx=8, pady=1).pack(side="left", padx=(0, px(2)))
+        IconButton(r, "Level", self.auto_straighten, "Auto straighten: levels the horizon or the verticals",
+                   font="small", padx=6, pady=3).pack(side="left", padx=(px(4), 0))
         self.crop_tool_btn = ttk.Button(r, text="Crop tool", style="Small.TButton", command=self.toggle_crop)
         self.crop_tool_btn.pack(side="right")
 
@@ -386,6 +457,7 @@ class EditView(tk.Frame):
         self.crop_mode = False
         self.btn_crop.set_active(False)
         self.zoom_img = None
+        self._preview_settings = None
         self._zoom_req_key = None
         self._full_ready = False
         self._zoom_error = None
@@ -491,7 +563,8 @@ class EditView(tk.Frame):
                     self.hist.set(*hist)
                     self.display()
                     final = seq == self.seq and not self._full_pending()
-                    if final and not crop_mode and self._thumb_dirty and self.photo is not None:
+                    if (final and not crop_mode and self._thumb_dirty and self.photo is not None
+                            and self._preview_settings is None):
                         self._update_thumb(rgb)
                 elif kind == "zoomed":
                     _, _, zseq, rgb, key, box, z = msg
@@ -523,7 +596,8 @@ class EditView(tk.Frame):
             return
         self.seq += 1
         src = self.src_fast if fast and self.src_fast is not None else self.src
-        self.renderer.render((self.token, self.seq, src, self.settings.copy(), self.crop_mode))
+        s = self._preview_settings if self._preview_settings is not None else self.settings
+        self.renderer.render((self.token, self.seq, src, s.copy(), self.crop_mode))
         if fast:
             if self._full_job is not None:
                 self.after_cancel(self._full_job)
@@ -1132,6 +1206,62 @@ class EditView(tk.Frame):
         x0, y0, x1, y1 = self._nav_rect
         self.zoom_center = (min(1.0, max(0.0, (x - x0) / max(1, x1 - x0))), min(1.0, max(0.0, (y - y0) / max(1, y1 - y0))))
         self.display()
+
+    # ================================================================ looks
+    def _preview_look(self, name: str) -> None:
+        look = lk.all_looks().get(name)
+        if look is None or self.src is None:
+            return
+        self._preview_settings = dv.EditSettings.from_json(lk.apply_look(self.settings.to_json(), look))
+        self.status.configure(text=f"Preview: {name} - click to apply")
+        self.request_render(fast=True)
+
+    def _end_preview(self) -> None:
+        if self._preview_settings is None:
+            return
+        self._preview_settings = None
+        self.status.configure(text="")
+        self.request_render()
+
+    def apply_look(self, name: str) -> None:
+        look = lk.all_looks().get(name)
+        if look is None or self.photo is None:
+            return
+        self._preview_settings = None
+        self._apply(dv.EditSettings.from_json(lk.apply_look(self.settings.to_json(), look)), f"Look: {name}")
+
+    def save_look(self) -> None:
+        from tkinter import simpledialog
+
+        if self.settings.without_geometry().is_default:
+            return self.app.toast("Make some colour or tone changes first, then save them as a look.", "info")
+        name = simpledialog.askstring("Save look", "Name for this look:", parent=self)
+        if not name:
+            return
+        saved = lk.save_user_look(name, self.settings.to_json())
+        self.populate_looks()
+        self.app.toast(f"Saved look \"{saved}\". It's also in Cull › right-click › Edits › Apply look.", "ok")
+
+    def _look_menu(self, e, name: str) -> None:
+        m = tk.Menu(self, tearoff=0, bg=T.SURF, fg=T.TEXT, activebackground=T.ACC_DIM, activeforeground=T.TEXT)
+        m.add_command(label=f"Apply \"{name}\"", command=lambda: self.apply_look(name))
+        m.add_command(label="Update with current settings",
+                      command=lambda: (lk.save_user_look(name, self.settings.to_json()), self.populate_looks()))
+        m.add_command(label="Delete", command=lambda: (lk.delete_user_look(name), self.populate_looks()))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def auto_straighten(self) -> None:
+        if self.src is None:
+            return
+        a = dv.auto_straighten(self.src, self.settings)
+        if a is None:
+            return self.app.toast("No clear horizon or vertical lines found to level this photo by.", "info")
+        s = self.settings.copy()
+        s.straighten = a
+        self._apply(s, f"Levelled: straighten {a:+.1f}°")
 
     # ================================================================ copy / paste / sync
     def copy_settings(self) -> None:

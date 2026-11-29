@@ -1,4 +1,4 @@
-# Photography Tools: System Architecture (v4.4.0)
+# Photography Tools: System Architecture (v4.5.0)
 
 A Windows-first desktop app (Python 3.12 + Tkinter) for culling, grouping, organising and exporting photo shoots. One window, one analysis pass per photo, one shared model of decisions. This file is the map for anyone (human or Claude) improving it. Read `CLAUDE.md` first for the rules.
 
@@ -42,7 +42,10 @@ Hard rule: **core must never import gui.** GUI calls long work through `App.run_
 | `metadata.py`, `image_loader.py` | EXIF (exifread/Pillow), RAW/HEIC/standard decoding (`load_bgr`, `bgr_to_pil`, `encode_jpeg`) |
 | `stats.py`, `html_report.py` | Insights numbers; HTML contact sheet |
 | `develop.py` | Non-destructive editing. `EditSettings` (slider values + crop/rotate/straighten; `to_json` stores only non-defaults; `from_json` tolerates unknown keys and clamps), `SLIDERS` (drives the UI), `Source` (compact uint8 sRGB or uint16 linear RAW + gain), `load_photo_source` (RAW via rawpy 16-bit linear, half size when enough; falls back to the companion JPEG), `develop(region=, oriented=)` (a `region` renders just part of the output, identical to the same pixels of a whole render: guide maps are sampled per block with `cv2.remap`; geometry → WB/exposure in linear → local highlights/shadows from low-res guide maps → perceptual + soft shoulder for RAW → whites/blacks/contrast → NR → clarity/dehaze → vibrance/saturation/B&W → vignette → sharpening; processed in horizontal strips), `output_size`, `render_photo`, `auto_tone`, `auto_white_balance`, `merge` (paste only some keys) |
-| `updates.py` | Reads `__version__` from `main` on GitHub, HEADs the matching installer in `download/`; never downloads anything itself |
+| `faces.py` | YuNet face detection (`models/face_detection_yunet_2023mar.onnx`, MIT, thread-local `cv2.FaceDetectorYN`) on the 1024 px analysis image; eye-band focus via `blur_detector.patch_sharpness` on the 1600 px grey. Stored as `data["faces"]` (box/eyes as fractions, score, focus). `available()` false → no `faces` key, everything works as before. `main_face`, `face_focus`, `describe` |
+| `looks.py` | Edit presets: `BUILTIN_LOOKS`, user looks in `~/.photo_sorter/edit_presets.json`, `apply_look` (resets `CREATIVE_KEYS` = B&W, vignette, grain, colour mixer, grading; never geometry) |
+| `proofing.py` | Client gallery: `make_gallery` (export_web into images/ + thumbs/ + a self-contained index.html with hearts in localStorage, lightbox, copy/download/mailto of the list; optional zip), `parse_selection` (file names, camera names, bare frame numbers), `match_selection`, `apply_selection` |
+| `updates.py` | Reads `__version__` from `main` on GitHub, HEADs the matching installer in `download/`. `download_installer` (streams to %TEMP%, checks length + `MZ` header) and `run_installer` (detached, `/SILENT /SP- /NOCANCEL /NORESTART /CLOSEAPPLICATIONS`); the .iss starts the app again after a silent install (`Check: WizardSilent`) |
 
 ## 4. GUI modules (`photo_sorter/gui/`)
 
@@ -52,6 +55,7 @@ Hard rule: **core must never import gui.** GUI calls long work through `App.run_
 | `cull_view.py` | Filters (incl. *Only edited*), grid/loupe/compare modes, context menu (incl. Edits › Auto tone / Copy / Paste / Remove), `show_similar` |
 | `edit_view.py` | Edit screen. `_Renderer` = one background thread (decode at `WORK_DIM` 1800 px, render latest request only; ~900 px proxy while dragging, full preview 260 ms after). Toolbar (before/after, crop, clipping, Save JPG), histogram, sliders, crop overlay + handles, filmstrip of the Cull grid order, undo/redo history per photo, copy/paste/sync (`PASTE_KEYS` = everything but geometry). 100% zoom: `set_zoom`/`_display_zoom` composite an enlarged stand-in from the screen render with the latest sharp render of the visible box (`_Renderer` zoom slot: loads and caches the full-resolution `Source` + rotated frame per photo, `develop(region=…)`, scaled by the zoom); navigator in the corner; full-res prefetch once zooming has been used. Each commit stores `photo.edit` via `Library.set_edit`; the final render becomes the grid thumbnail |
 | `widgets.py` | `EditSlider` (drag, Shift = fine, double-click reset, click value to type, gradient tracks for temp/tint), `Histogram` (RGB + luminance, clip corners), `IconButton` |
+| `dialogs.py` | Settings (incl. artist/copyright for EXIF), About, `ImportSelectionDialog` (client's list → picks/label/stars, prefilled from the clipboard) |
 | `jpg_dialog.py` | Save as JPG options (folder, size, quality, rename, apply edits, EXIF), remembered in `settings["jpg_opts"]` |
 | `keys.py` | `SHORTCUTS` (the `?` list) and `handle_key` (global key handler) |
 | `thumbgrid.py` | Virtual-canvas grid that stays fast with thousands of photos; selection model. Every cell's items are tagged `k<index>` so hover/selection/thumbnail/decision changes redraw single cells (`redraw_keys`); `redraw()` is the full redraw |
@@ -83,8 +87,8 @@ Hard rule: **core must never import gui.** GUI calls long work through `App.run_
 | `<photo folder>/.photo_sorter_cache/library_state.json` | Flags, stars, labels, groups, and edits (`decisions[key]["e"]` = `EditSettings.to_json()`, only when edited; older versions ignore it) |
 | `<photo folder>/.photo_sorter_cache/edits/` | Thumbnails of edited photos (name includes a hash of the settings, so they never go stale; safe to delete) |
 | `<photo folder>/.photo_sorter_cache/journals/` | Undo journals |
-| `~/.photo_sorter/settings.json` | recent, geometry, zoomed, sort, thumb_size, auto_advance, recursive, reopen_last, auto_analyze, animations, threads, watermark, import_dest, import_template, jpg_dest, filmstrip, jpg_opts, check_updates, last_update_check |
-| `~/.photo_sorter/presets.json`, `error.log` | User presets, crash log |
+| `~/.photo_sorter/settings.json` | recent, geometry, zoomed, sort, thumb_size, auto_advance, recursive, reopen_last, auto_analyze, animations, threads, watermark, import_dest, import_template, jpg_dest, filmstrip, jpg_opts, check_updates, last_update_check, artist, copyright, gallery_email, selection_action |
+| `~/.photo_sorter/presets.json`, `edit_presets.json`, `error.log` | Auto-Cull presets, your edit looks, crash log |
 
 **Compatibility contract:** the user updates in place and expects to "continue where they left off". Never rename or reshape these files without a migration. Adding new settings keys with defaults is safe. Changing analysis output requires bumping `ANALYSIS_VERSION` (cache is recomputed, decisions are kept).
 
@@ -103,7 +107,7 @@ Tk runs on the main thread only. `run_task` starts a worker thread and marshals 
 
 ## 8b. Tests
 
-`photo_sorter/tests/` (89 tests, run `python -m pytest`; on Linux `xvfb-run -a python -m pytest -q`). `conftest.py` provides `make_scene`, `write_jpeg`, and the `shoot` fixture (3-frame burst with one blur, 2-frame burst, a single; returns `(folder, truth)`). GUI smoke tests are in `test_cli_and_gui.py` (incl. the Edit screen). `test_develop.py` covers the edit engine (identity with no edits, slider directions, geometry, strips = single pass, region render = same pixels of the whole render, auto tone/WB, persistence + JPG export).
+`photo_sorter/tests/` (97 tests, run `python -m pytest`; on Linux `xvfb-run -a python -m pytest -q`). `conftest.py` provides `make_scene`, `write_jpeg`, and the `shoot` fixture (3-frame burst with one blur, 2-frame burst, a single; returns `(folder, truth)`). GUI smoke tests are in `test_cli_and_gui.py` (incl. the Edit screen). `test_develop.py` covers the edit engine (identity with no edits, slider directions, geometry, strips = single pass, region render = same pixels of the whole render, colour mixer/grading/grain, looks, Level, faces scoring/auto-cull, proofing round trip, update download checks (`test_v45.py`, `test_updates.py`), auto tone/WB, persistence + JPG export).
 
 ## 9. Known weak spots and improvement backlog
 
@@ -131,4 +135,6 @@ Ordered roughly by value:
 * Files committed to the user's PC once silently did not land: always verify with md5.
 * Protected path: `.github/workflows` can't be written from the sandbox.
 * PIL's progressive+optimize JPEG writer fails on very noisy frames ("Suspension not allowed here"); `_write_one` retries as baseline.
+* OpenCV 5's `HoughLinesP` returns (N, 4), OpenCV 4's (N, 1, 4): reshape(-1, 4). OpenCV 5 also ships no Haar cascades and no `CascadeClassifier`; YuNet (`FaceDetectorYN`) is used instead.
+* Hand-made closed-eye measures (dark-blob height, valley width, contrast) didn't separate open/closed eyes on ~130 labelled real faces; don't ship blink detection without a trained model.
 * LibRaw output saturates below 65535 on many cameras: `_load_raw` rescales by `white_level / camera_white_level` so clipped highlights land at the same place everywhere.

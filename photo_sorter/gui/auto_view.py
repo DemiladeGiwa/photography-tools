@@ -110,10 +110,12 @@ class AutoCullView(tk.Frame):
         c.pack(fill="x", pady=(0, px(12)))
         self.rej_blurry = tk.BooleanVar(value=True)
         self.rej_extras = tk.BooleanVar(value=True)
+        self.rej_face = tk.BooleanVar(value=True)
         self.rej_rest = tk.BooleanVar(value=False)
         self.respect = tk.BooleanVar(value=True)
         self.pick_stars = tk.IntVar(value=0)
         for var, text in ((self.rej_blurry, "Reject blurry photos"),
+                          (self.rej_face, "Reject photos where focus missed the face (eyes soft)"),
                           (self.rej_extras, "Reject the weaker frames of each burst / group"),
                           (self.rej_rest, "Reject everything that isn't picked"),
                           (self.respect, "Keep decisions I made by hand")):
@@ -252,6 +254,7 @@ class AutoCullView(tk.Frame):
             strategy=self.strategy_var.get(), count=int(safe(self.count_var, 50)),
             percent=float(safe(self.percent_var, 20.0)), min_quality=float(self.minq_var.get()),
             max_per_group=int(safe(self.maxgroup_var, 1)), reject_blurry=self.rej_blurry.get(),
+            reject_face_soft=self.rej_face.get(),
             reject_group_extras=self.rej_extras.get(), reject_unpicked=self.rej_rest.get(),
             respect_manual=self.respect.get(), pick_rating=int(safe(self.pick_stars, 0)),
         )

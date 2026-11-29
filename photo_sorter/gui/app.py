@@ -576,6 +576,8 @@ class App(tk.Tk):
         c = self.lib.counts() if self.lib else None
         for flt, key, word in (("all", "total", "photos"), ("picks", "picks", "picks"),
                                ("rejects", "rejects", "rejects"), ("unflagged", "unflagged", "to review")):
+            if c and c[key] == 1 and word.endswith("s"):
+                word = word[:-1]
             self.count_labels[flt].configure(text=f"{c[key]} {word}" if c else "")
 
     def show_flag_filter(self, flag: str) -> None:
@@ -599,8 +601,11 @@ class App(tk.Tk):
         elif hasattr(v, "on_show"):
             v.on_show()
 
-    def toast(self, msg: str, kind: str = "info", action=None) -> None:
-        T.Toast(self, msg, kind, action=action)
+    def toast(self, msg: str, kind: str = "info", action=None, ms: int = 0) -> None:
+        if ms:
+            T.Toast(self, msg, kind, action=action, ms=ms)
+        else:
+            T.Toast(self, msg, kind, action=action)
 
     def toast_undo(self, msg: str) -> None:
         self.toast(msg, "ok", action=("Undo", self.undo_decision))
@@ -637,7 +642,8 @@ class App(tk.Tk):
         def work(progress, stop):
             return we.save_as_jpg(lib, photos, dest, int(opts.get("quality", 95)), progress, stop,
                                   long_edge=int(opts.get("long_edge", 0)), apply_edits=bool(opts.get("edits", True)),
-                                  keep_exif=bool(opts.get("exif", True)), rename_template=opts.get("rename", ""))
+                                  keep_exif=bool(opts.get("exif", True)), rename_template=opts.get("rename", ""),
+                                  artist=self.settings.get("artist", ""), copyright=self.settings.get("copyright", ""))
 
         def done(res):
             n, _journal, errors = res
@@ -718,6 +724,23 @@ class App(tk.Tk):
 
         self.apply_edits_to(photos, self.edit_clipboard, PASTE_KEYS,
                             f"Pasted edits to {len(photos)} photo{'s' if len(photos) != 1 else ''}.")
+
+    def apply_look_to(self, photos: List[Photo], name: str) -> None:
+        """Apply a look (edit preset) to several photos, keeping each one's crop and own corrections."""
+        from ..core import looks as lk
+
+        look = lk.all_looks().get(name)
+        if look is None or not photos or not self.lib:
+            return
+        before = [(p, p.edit) for p in photos]
+        for p in photos:
+            self.lib.set_edit([p], lk.apply_look(p.edit, look) or None)
+            self.images.invalidate(p.key)
+        self._edit_undo = before
+        self.refresh_counts()
+        self._refresh_after_edits(photos)
+        self.toast(f"Applied \"{name}\" to {len(photos)} photo{'s' if len(photos) != 1 else ''}.", "ok",
+                   action=("Undo", self.undo_edits))
 
     def reset_edits(self, photos: Optional[List[Photo]] = None) -> None:
         photos = [p for p in (photos if photos is not None else self._targets()) if p.edited]
@@ -841,9 +864,10 @@ class App(tk.Tk):
         analysed = [p for p in photos if p.quality]
         if not analysed:
             return
-        max_sharp = max(p.composite_sharpness for p in analysed) or 1
-        best = max(analysed, key=lambda p: 0.55 * p.composite_sharpness / max_sharp * 100 + 0.3 * p.exposure_score
-                   + 0.15 * p.quality_score)
+        from ..core import grouping
+
+        items = [self.lib._group_input(p) for p in analysed]
+        best = analysed[grouping.best_in_group(items, list(range(len(items))))]
         self.push_undo(photos)
         self.lib.set_flag([best], FLAG_PICK)
         self.lib.set_flag([p for p in photos if p is not best], FLAG_REJECT)
@@ -922,12 +946,47 @@ class App(tk.Tk):
             if info.newer:
                 import webbrowser
 
-                self.toast(f"Photography Tools {info.latest} is available (you have {__version__}). Your settings "
-                           "and decisions carry over.", "info", action=("Download", lambda: webbrowser.open(info.url)))
+                if info.has_installer and sys.platform == "win32":
+                    action = ("Update now", lambda: self.install_update(info))
+                else:
+                    action = ("Download", lambda: webbrowser.open(info.url))
+                self.toast(f"Photography Tools {info.latest} is available (you have {__version__}). Your settings, "
+                           "decisions and edits carry over.", "info", action=action, ms=12000)
             elif manual:
                 self.toast(f"You're up to date (v{__version__}).", "ok")
 
         self.after(250, poll)
+
+    def install_update(self, info) -> None:
+        """Download the new installer, run it quietly and close, so it can upgrade this copy in place."""
+        from ..core import updates
+
+        if not messagebox.askyesno(
+                "Update Photography Tools",
+                f"Download and install version {info.latest} now?\n\nPhotography Tools will close while it "
+                "updates and start again when it's done. Your settings, decisions and edits are kept.",
+                parent=self):
+            return
+        if self.lib is not None:
+            self.lib.save_state(force=True)
+        T.save_settings(self.settings)
+
+        def work(progress, stop):
+            return updates.download_installer(info, progress, stop)
+
+        def done(path):
+            try:
+                updates.run_installer(path)
+            except Exception as e:  # noqa: BLE001
+                return self.toast(f"Couldn't start the installer: {e}. It's saved at {path}.", "error")
+            self.after(300, self.on_close)
+
+        def failed(e):
+            import webbrowser
+
+            self.toast(f"Update failed: {e}", "error", action=("Download page", lambda: webbrowser.open(info.url)))
+
+        self.run_task(f"Downloading {info.latest} (MB)", work, done, on_error=failed)
 
     def toggle_fullscreen(self) -> None:
         try:

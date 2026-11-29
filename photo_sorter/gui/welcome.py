@@ -23,6 +23,9 @@ TIPS = [
     "Press E to edit a photo: Auto fixes the lighting, and RAW files keep their full highlight detail.",
     "Edits never touch your originals. They're applied when you save JPGs (Ctrl+J).",
     "In Edit, click the photo to see it at 100% - exactly as it will export - and check sharpening and noise.",
+    "Hover over a Look in Edit to preview it on your photo; save your own and apply it to a whole selection.",
+    "Refine › 'Focus missed the face' finds portraits where the eyes aren't sharp. Press H in the loupe to see them.",
+    "Export › Client proofing gallery: your client hearts favourites in a browser, you import their list as picks.",
     "Right-click a selection › Edits › Auto tone to brighten a whole set of RAW files at once.",
 ]
 

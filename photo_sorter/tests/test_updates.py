@@ -22,3 +22,44 @@ def test_cli_jpg_with_auto(shoot, tmp_path):
     lib.scan()
     assert all(p.edited for p in lib.photos)
     lib.close()
+
+
+def test_download_installer_checks_the_file(tmp_path, monkeypatch):
+    import http.server
+    import threading
+
+    import pytest
+
+    serve = tmp_path / "srv"
+    serve.mkdir()
+    (serve / "PhotographyTools-9.9.9-Setup.exe").write_bytes(b"MZ" + b"\0" * 1_200_000)
+    (serve / "PhotographyTools-9.9.8-Setup.exe").write_bytes(b"<html>not an exe</html>" * 60000)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(serve), **k)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("http_proxy", raising=False)
+    monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        seen = []
+        ok = updates.download_installer(updates.UpdateInfo("9.9.9", True, f"{base}/PhotographyTools-9.9.9-Setup.exe"),
+                                        progress_cb=lambda d, t, n: seen.append((d, t)), dest_dir=tmp_path / "dl")
+        assert ok.exists() and ok.read_bytes()[:2] == b"MZ" and seen
+        with pytest.raises(updates.UpdateError):
+            updates.download_installer(updates.UpdateInfo("9.9.8", True, f"{base}/PhotographyTools-9.9.8-Setup.exe"),
+                                       dest_dir=tmp_path / "dl")
+        assert not (tmp_path / "dl" / "PhotographyTools-9.9.8-Setup.exe").exists()
+        with pytest.raises(updates.UpdateError):
+            updates.download_installer(updates.UpdateInfo("9.9.7", True, updates.RELEASES_PAGE))
+    finally:
+        httpd.shutdown()

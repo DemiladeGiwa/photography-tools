@@ -216,7 +216,7 @@ class Inspector(tk.Frame):
         # --- info
         self.w_info = _Section(inner, "Info")
         self.info_rows: Dict[str, _Row] = {k: _Row(self.w_info.body, k)
-                                           for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Files", "Edits")}
+                                           for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Faces", "Files", "Edits")}
         self.w_files = tk.Frame(inner, bg=T.PANEL)
         b = ttk.Button(self.w_files, text="◐ Edit", style="Small.TButton",
                        command=lambda: self.photo and self.app.open_editor(self.photo))
@@ -419,6 +419,11 @@ class Inspector(tk.Frame):
         if md.width and md.height:
             vals["Size"] = f"{md.width} × {md.height}  ({md.width * md.height / 1e6:.1f} MP)"
         vals["Files"] = ", ".join(f.name for f in p.files)
+        if p.faces is not None:
+            from ..core import faces as face_mod
+
+            lib = self.app.lib
+            vals["Faces"] = face_mod.describe(p.faces, lib.settings.blur_threshold if lib else 55.0)
         if p.edited:
             from ..core.develop import EditSettings
 

@@ -74,11 +74,37 @@ SLIDERS: List[Slider] = [
     Slider("denoise", "Noise reduction", 0, 100, 1, "Detail", "Smooths grain in flat areas", "{:.0f}"),
     Slider("color_denoise", "Colour noise", 0, 100, 1, "Detail", "Removes coloured speckles (high ISO)",
            "{:.0f}"),
+    Slider("grade_shadow_hue", "Shadows hue", 0, 360, 1, "Colour grading", "Colour added to the shadows", "{:.0f}°"),
+    Slider("grade_shadow_sat", "Shadows amount", 0, 100, 1, "Colour grading", "", "{:.0f}"),
+    Slider("grade_highlight_hue", "Highlights hue", 0, 360, 1, "Colour grading", "Colour added to the highlights",
+           "{:.0f}°"),
+    Slider("grade_highlight_sat", "Highlights amount", 0, 100, 1, "Colour grading", "", "{:.0f}"),
+    Slider("grade_balance", "Balance", -100, 100, 1, "Colour grading",
+           "Moves the split between shadows and highlights"),
     Slider("vignette", "Vignette", -100, 100, 1, "Effects", "Darken (left) or lighten the corners"),
+    Slider("grain", "Grain", 0, 100, 1, "Effects", "Film-like grain (looks the same at any export size)", "{:.0f}"),
     Slider("straighten", "Straighten", -45, 45, 0.1, "Crop", "Rotate by a few degrees; the edges are cropped",
            "{:+.1f}°"),
 ]
-SLIDER_BY_KEY = {s.key: s for s in SLIDERS}
+# Colour mixer (HSL): eight hue bands like Lightroom's, each with hue / saturation / luminance.
+BANDS: List[Tuple[str, str, float, str]] = [
+    ("red", "Red", 0, "#e5534b"),
+    ("orange", "Orange", 30, "#ef8a3a"),
+    ("yellow", "Yellow", 60, "#e3c341"),
+    ("green", "Green", 120, "#3fb96b"),
+    ("aqua", "Aqua", 180, "#3fc1c9"),
+    ("blue", "Blue", 240, "#4a8cff"),
+    ("purple", "Purple", 270, "#8a63e6"),
+    ("magenta", "Magenta", 300, "#d455c8"),
+]
+_BAND_CENTERS = np.array([b[2] for b in BANDS] + [360.0], dtype=np.float32)
+HSL_SLIDERS: List[Slider] = [
+    Slider(f"{kind}_{key}", label, -100, 100, 1, "Colour mixer")
+    for kind in ("hue", "sat", "lum") for key, label, _c, _col in BANDS
+]
+HSL_KEYS = tuple(sl.key for sl in HSL_SLIDERS)
+GRADE_KEYS = ("grade_shadow_hue", "grade_shadow_sat", "grade_highlight_hue", "grade_highlight_sat", "grade_balance")
+SLIDER_BY_KEY = {s.key: s for s in SLIDERS + HSL_SLIDERS}
 TONE_KEYS = ("exposure", "contrast", "highlights", "shadows", "whites", "blacks")
 
 ASPECTS: Dict[str, Optional[float]] = {
@@ -105,7 +131,37 @@ class EditSettings:
     denoise: float = 0.0
     color_denoise: float = 0.0
     vignette: float = 0.0
+    grain: float = 0.0
     bw: bool = False
+    grade_shadow_hue: float = 0.0
+    grade_shadow_sat: float = 0.0
+    grade_highlight_hue: float = 0.0
+    grade_highlight_sat: float = 0.0
+    grade_balance: float = 0.0
+    hue_red: float = 0.0
+    hue_orange: float = 0.0
+    hue_yellow: float = 0.0
+    hue_green: float = 0.0
+    hue_aqua: float = 0.0
+    hue_blue: float = 0.0
+    hue_purple: float = 0.0
+    hue_magenta: float = 0.0
+    sat_red: float = 0.0
+    sat_orange: float = 0.0
+    sat_yellow: float = 0.0
+    sat_green: float = 0.0
+    sat_aqua: float = 0.0
+    sat_blue: float = 0.0
+    sat_purple: float = 0.0
+    sat_magenta: float = 0.0
+    lum_red: float = 0.0
+    lum_orange: float = 0.0
+    lum_yellow: float = 0.0
+    lum_green: float = 0.0
+    lum_aqua: float = 0.0
+    lum_blue: float = 0.0
+    lum_purple: float = 0.0
+    lum_magenta: float = 0.0
     rotate: int = 0  # quarter turns clockwise
     flip: bool = False  # mirror left-right
     straighten: float = 0.0  # degrees, positive = clockwise
@@ -163,6 +219,10 @@ class EditSettings:
         return not any(k != "aspect" for k in self.to_json())
 
     @property
+    def has_mix(self) -> bool:
+        return any(getattr(self, k) for k in HSL_KEYS)
+
+    @property
     def has_geometry(self) -> bool:
         return bool(self.rotate or self.flip or abs(self.straighten) > 1e-3 or self.crop)
 
@@ -176,8 +236,12 @@ class EditSettings:
         parts = []
         d = self.to_json()
         for sl in SLIDERS:
-            if sl.key in d:
+            if sl.key in d and sl.group != "Colour grading":
                 parts.append(f"{sl.label} {sl.fmt.format(d[sl.key])}")
+        if any(k in d for k in HSL_KEYS):
+            parts.append("Colour mixer")
+        if self.grade_shadow_sat or self.grade_highlight_sat:
+            parts.append("Colour grading")
         if self.bw:
             parts.append("B&W")
         if self.crop:
@@ -503,6 +567,77 @@ def compute_guides(src: Source, s: EditSettings) -> _Guides:
     return g
 
 
+def _mix_weights(p: np.ndarray, s: EditSettings) -> Dict[str, np.ndarray]:
+    """Per-pixel hue / saturation / luminance shifts from the colour mixer (blended between neighbouring bands)."""
+    hsv = cv2.cvtColor(np.clip(p, 0.0, 1.0).astype(np.float32), cv2.COLOR_RGB2HSV)  # H 0-360, S 0-1, V 0-1
+    h, sat = hsv[..., 0], hsv[..., 1]
+    i = np.clip(np.searchsorted(_BAND_CENTERS, h, side="right") - 1, 0, len(BANDS) - 1)
+    t = (h - _BAND_CENTERS[i]) / (_BAND_CENTERS[i + 1] - _BAND_CENTERS[i])
+    j = (i + 1) % len(BANDS)
+    # Greys have no hue: fade the effect out for unsaturated pixels.
+    m = _smoothstep(0.02, 0.25, sat)
+    out = {"hsv": hsv, "m": m}
+    for kind in ("hue", "sat", "lum"):
+        vals = np.array([getattr(s, f"{kind}_{b[0]}") for b in BANDS], dtype=np.float32) / 100.0
+        out[kind] = ((1.0 - t) * vals[i] + t * vals[j]) * m
+    return out
+
+
+def _apply_mix(p: np.ndarray, s: EditSettings, mix: Dict[str, np.ndarray]) -> np.ndarray:
+    hsv = mix["hsv"]
+    if np.any(mix["hue"]) or np.any(mix["sat"]):
+        hsv = hsv.copy()
+        hsv[..., 0] = np.mod(hsv[..., 0] + mix["hue"] * 30.0, 360.0)
+        hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 + mix["sat"]), 0.0, 1.0)
+        p = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
+    if np.any(mix["lum"]):
+        p = p * (1.0 + 0.5 * mix["lum"])[..., None]
+    return p
+
+
+def _hue_rgb(hue: float) -> np.ndarray:
+    """The zero-luminance chroma direction of a hue (adds colour without changing brightness)."""
+    hsv = np.array([[[hue % 360.0, 1.0, 1.0]]], dtype=np.float32)
+    rgb = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)[0, 0]
+    c = rgb - float(rgb @ _LUM)
+    return (c / max(1e-6, float(np.abs(c).max()))).astype(np.float32)
+
+
+def _color_grade(p: np.ndarray, s: EditSettings) -> np.ndarray:
+    """Split toning: tint the shadows and highlights separately."""
+    L = np.clip(_lum(p), 0.0, 1.0)
+    b = s.grade_balance / 100.0
+    wh = _smoothstep(0.2 - 0.25 * b, 0.85 - 0.25 * b, L)
+    if s.grade_shadow_sat:
+        p = p + ((1.0 - wh) * (0.22 * s.grade_shadow_sat / 100.0))[..., None] * _hue_rgb(s.grade_shadow_hue)
+    if s.grade_highlight_sat:
+        p = p + (wh * (0.22 * s.grade_highlight_sat / 100.0))[..., None] * _hue_rgb(s.grade_highlight_hue)
+    return p
+
+
+def _hash01(ix: np.ndarray, iy: np.ndarray) -> np.ndarray:
+    """Deterministic pseudo-random value in [-1, 1] for integer lattice points (same at any tile/region)."""
+    h = (ix.astype(np.uint32) * np.uint32(374761393)) ^ (iy.astype(np.uint32) * np.uint32(668265263))
+    h = (h ^ (h >> np.uint32(13))) * np.uint32(1274126177)
+    h = h ^ (h >> np.uint32(16))
+    return (h & np.uint32(0xFFFF)).astype(np.float32) / 32767.5 - 1.0
+
+
+def _grain(y0: int, x0: int, h: int, w: int, detail_scale: float) -> np.ndarray:
+    """Value-noise grain for an output block. Grain size is fixed relative to the full-size image, so a
+    preview and the export look alike; values only depend on absolute position, so tiles line up."""
+    cell = max(1.0, 1.7 * detail_scale)  # ~1.7 px grains at full resolution
+    ys = (np.arange(y0, y0 + h, dtype=np.float32) + 0.5) / cell
+    xs = (np.arange(x0, x0 + w, dtype=np.float32) + 0.5) / cell
+    iy, fy = np.floor(ys).astype(np.int64), ys - np.floor(ys)
+    ix, fx = np.floor(xs).astype(np.int64), xs - np.floor(xs)
+    fy, fx = (fy * fy * (3 - 2 * fy))[:, None], (fx * fx * (3 - 2 * fx))[None, :]
+    IY, IX = iy[:, None] + 100000, ix[None, :] + 100000
+    a, b = _hash01(IX, IY), _hash01(IX + 1, IY)
+    c, d = _hash01(IX, IY + 1), _hash01(IX + 1, IY + 1)
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy
+
+
 def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guides, out_hw: Tuple[int, int],
                    rows: slice, detail_scale: float, cols: slice = slice(None)) -> np.ndarray:
     """Everything after decoding, for one block of the output (``lin`` may include overlap pixels)."""
@@ -544,9 +679,15 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
         else:
             a = -dh * 0.35
             p = p * (1.0 - a) + a * 0.78
-    if s.vibrance or s.saturation or s.bw or is_raw:
+    mix = _mix_weights(p, s) if s.has_mix else None
+    if s.vibrance or s.saturation or s.bw or is_raw or mix is not None:
+        if mix is not None and not s.bw:
+            p = _apply_mix(p, s, mix)
         L = _lum(p)[..., None]
         if s.bw:
+            if mix is not None:
+                # Black & white mix: the luminance sliders lighten / darken each colour's grey.
+                L = L * (1.0 + 0.6 * mix["lum"])[..., None]
             p = np.repeat(L, 3, axis=2)
         else:
             chroma = p - L
@@ -557,6 +698,8 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
                 v = s.vibrance / 100.0
                 factor = factor * (1.0 + v * (1.0 - sat) * (1.1 if v > 0 else 1.0))[..., None]
             p = L + chroma * factor
+    if s.grade_shadow_sat or s.grade_highlight_sat:
+        p = _color_grade(p, s)
 
     # --- vignette (relative to the whole cropped frame)
     if s.vignette:
@@ -577,6 +720,13 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
         detail = L - cv2.GaussianBlur(L, (0, 0), sig)
         detail *= _smoothstep(0.003, 0.012, np.abs(detail))  # leave flat (noisy) areas alone
         p += ((s.sharpen / 100.0) * 1.3 * detail)[..., None]
+    if s.grain > 0:
+        y0 = rows.indices(out_hw[0])[0]
+        x0 = cols.indices(out_hw[1])[0]
+        g = _grain(y0, x0, p.shape[0], p.shape[1], detail_scale)
+        L = np.clip(_lum(p), 0.0, 1.0)
+        amt = (s.grain / 100.0) * 0.09 * (0.35 + 1.3 * L * (1.0 - L))  # strongest in the mid-tones, like film
+        p += (g * amt)[..., None]
     return p
 
 
@@ -761,3 +911,58 @@ def auto_tone(src: Source, s: Optional[EditSettings] = None) -> Dict[str, float]
     if not base.vibrance:
         out["vibrance"] = 12.0
     return out
+
+
+# ---------------------------------------------------------------- auto straighten
+
+def auto_straighten(src: Source, s: Optional[EditSettings] = None, max_angle: float = 12.0) -> Optional[float]:
+    """Straighten angle (degrees, same sign as ``EditSettings.straighten``) that levels the horizon or the
+    verticals, from the dominant long straight lines. None when nothing reliable is found.
+    """
+    base = (s or EditSettings())
+    small = src.scaled(1200)
+    rgb = small.data
+    if rgb.dtype != np.uint8:
+        rgb = (np.clip(small.linear() ** (1 / GAMMA), 0, 1) * 255).astype(np.uint8)
+    if base.rotate % 4 or base.flip:
+        rgb = orient(rgb, EditSettings(rotate=base.rotate, flip=base.flip))
+    gray = cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2GRAY)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0)
+    v = float(np.median(gray))
+    edges = cv2.Canny(gray, int(max(10, 0.66 * v)), int(min(255, 1.33 * v + 30)))
+    h, w = gray.shape
+    min_len = 0.08 * max(h, w)
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 720, threshold=50, minLineLength=min_len, maxLineGap=0.015 * max(h, w))
+    if lines is None:
+        return None
+    angles, weights = [], []
+    for x1, y1, x2, y2 in np.asarray(lines).reshape(-1, 4):  # (N,1,4) in OpenCV 4, (N,4) in 5
+        dx, dy = float(x2 - x1), float(y2 - y1)
+        length = (dx * dx + dy * dy) ** 0.5
+        a = np.degrees(np.arctan2(dy, dx))  # image y points down: positive = sloping down to the right
+        a = (a + 90.0) % 180.0 - 90.0  # -90..90
+        if abs(a) <= max_angle:  # near-horizontal
+            dev = a
+        elif abs(abs(a) - 90.0) <= max_angle:  # near-vertical
+            dev = a - 90.0 if a > 0 else a + 90.0
+            length *= 0.8  # verticals can lean on purpose (perspective); trust horizons a bit more
+        else:
+            continue
+        angles.append(dev)
+        weights.append(length)
+    if not weights or sum(weights) < 0.3 * max(h, w):
+        return None
+    angles, weights = np.array(angles), np.array(weights)
+    order = np.argsort(angles)
+    cum = np.cumsum(weights[order])
+    median = float(angles[order][np.searchsorted(cum, cum[-1] / 2.0)])
+    # Ignore lines that disagree with the weighted median, then average the rest.
+    keep = np.abs(angles - median) < 1.5
+    # Not confident unless most of the line length agrees (e.g. flower stems point every which way).
+    if weights[keep].sum() < 0.55 * weights.sum() or weights[keep].sum() < 0.3 * max(h, w):
+        return None
+    angle = float(np.average(angles[keep], weights=weights[keep]))
+    if abs(angle) < 0.05:
+        return 0.0
+    # A line sloping down to the right needs an anticlockwise turn, i.e. a negative straighten.
+    return round(-angle, 1)

@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.5.0
+- **Faces and eye focus.** Every photo is checked for faces (OpenCV's YuNet detector, bundled - no internet needed), and the sharpness of the eyes is measured. Portraits are scored on their eyes: a shallow depth-of-field shot with sharp eyes counts as sharp, and one with a crisp background but soft eyes doesn't. Best of group prefers the frame with the sharpest eyes.
+  - New filters: *Only with people* and *Focus missed the face*. A **SOFT FACE** badge in the grid, a *Faces* line in the details panel and an *Eye focus* sort.
+  - The loupe's focus map (**H**) boxes each face with its eye sharpness.
+  - Auto-Cull can reject photos where the focus missed the face.
+  - Each folder is re-analysed once in the background the first time you open it after updating, to find the faces. Picks, rejects, stars, labels and edits are kept.
+- **Looks (edit presets).** Ten built-in looks (Vivid, Soft & bright, Warm portrait, Matte film, Teal & orange, Moody, Landscape pop, Black & white, B&W high contrast, Clean & sharp). Hover over one to preview it on your photo, click to apply. Save your own looks, and apply any look to a whole selection from Cull (right-click › Edits › Apply look). Looks never change a crop, and switching looks doesn't stack them.
+- **Colour mixer (HSL)**: hue, saturation and luminance for eight colour ranges. In black & white the luminance sliders set how light each colour becomes.
+- **Colour grading** (tint shadows and highlights separately, with a balance control) and **film grain** that looks the same at any export size.
+- **Level** (auto-straighten): finds the horizon or the verticals and straightens the photo. It does nothing when there's no clear line, instead of guessing.
+- **Client proofing gallery** (Export): a web page your client opens in any browser - from a zip, a USB stick or any web host - to heart their favourites, with a full-screen viewer that works on phones. *Send my selection* copies, downloads or e-mails the list. **Import client selection** reads that list (or any e-mail or chat message with file names or frame numbers) and marks those photos as picks, a purple label or 5 stars.
+- **Your name and copyright in every JPG** you save, export or put in a gallery (Settings › Your name on exported photos).
+- **One-click updates**: when a new version is out, *Update now* downloads the installer, checks it, installs it quietly and restarts the app. Your settings, decisions and edits are kept.
+- **Faster:** full-size exports with edits use less memory and render about 30% faster.
+- **Fixes:** "1 photos" in the top bar. OpenCV 5 compatibility for straight-line detection.
+
 ## 4.4.0
 - **New Edit screen** (press **E**, or the ◐ Edit button). Lightroom-style sliders for white balance (temperature, tint), light (exposure, contrast, highlights, shadows, whites, blacks), presence (clarity, dehaze, vibrance, saturation), detail (sharpening, noise reduction, colour noise), vignette, and black & white. There's a live RGB histogram with clipping warnings, a before/after view (**\\**) and a clipping overlay (**K**).
 - **Auto** (**A**) sets the lighting for you, like Lightroom's Auto: exposure, contrast, highlights, shadows, whites and blacks, plus a little vibrance. **Auto WB** (**W**) removes colour casts.

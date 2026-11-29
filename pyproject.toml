@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photo-sorter"
-version = "4.4.0"
+version = "4.5.0"
 description = "Photography Tools: cull, edit, group, organise and export photo shoots - one window, one analysis pass."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,7 +19,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "opencv-python>=4.5.0",
+    "opencv-python>=4.8.0",
     "numpy>=1.19.0",
     "Pillow>=8.0.0",
 ]
@@ -42,6 +42,7 @@ include = ["photo_sorter*"]
 
 [tool.setuptools.package-data]
 "photo_sorter.gui" = ["assets/*"]
+"photo_sorter.core" = ["models/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["photo_sorter/tests"]

@@ -17,6 +17,31 @@ GRADIENTS = {
     "saturation": ("#77777c", "#e0533f"),
     "vibrance": ("#77777c", "#d77ad8"),
 }
+_RAINBOW = ("#e5534b", "#e3c341", "#3fb96b", "#3fc1c9", "#4a8cff", "#a371f7", "#e5534b")
+GRADIENTS["grade_shadow_hue"] = GRADIENTS["grade_highlight_hue"] = _RAINBOW
+
+
+def _band_gradients() -> None:
+    from ..core.develop import BANDS
+
+    cols = [b[3] for b in BANDS]
+    for i, (key, _label, _c, col) in enumerate(BANDS):
+        prev_col, next_col = cols[i - 1], cols[(i + 1) % len(cols)]
+        GRADIENTS[f"hue_{key}"] = (T.lerp_color(col, prev_col, 0.8), col, T.lerp_color(col, next_col, 0.8))
+        GRADIENTS[f"sat_{key}"] = ("#77777c", col)
+        GRADIENTS[f"lum_{key}"] = (T.lerp_color(col, "#000000", 0.75), col, T.lerp_color(col, "#ffffff", 0.7))
+
+
+_band_gradients()
+
+
+def _gradient_color(stops, t: float) -> str:
+    """Colour at ``t`` (0-1) along evenly spaced ``stops``."""
+    if len(stops) == 1:
+        return stops[0]
+    pos = t * (len(stops) - 1)
+    i = min(len(stops) - 2, int(pos))
+    return T.lerp_color(stops[i], stops[i + 1], pos - i)
 
 
 class EditSlider(tk.Frame):
@@ -96,8 +121,7 @@ class EditSlider(tk.Frame):
             n = 24
             for i in range(n):
                 a, b = x0 + (x1 - x0) * i / n, x0 + (x1 - x0) * (i + 1) / n
-                c.create_rectangle(a, cy - th, b + 1, cy + th, fill=T.lerp_color(grad[0], grad[1], i / (n - 1)),
-                                   width=0)
+                c.create_rectangle(a, cy - th, b + 1, cy + th, fill=_gradient_color(grad, i / (n - 1)), width=0)
         else:
             c.create_rectangle(x0, cy - th + 1, x1, cy + th - 1, fill=T.SURF2, width=0)
             zx = self._x(self.default if self.lo < self.default < self.hi else self.lo)

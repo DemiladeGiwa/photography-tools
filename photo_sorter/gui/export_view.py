@@ -183,8 +183,10 @@ class ExportView(tk.Frame):
         self.web_dest_hint.pack(side="left")
 
         # --- reports
+        self._build_proofing(grid)
+
         c = T.Card(grid, "Reports & lists")
-        c.grid(row=3, column=0, columnspan=2, sticky="nsew")
+        c.grid(row=4, column=0, columnspan=2, sticky="nsew")
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x")
         ttk.Button(r, text="HTML contact sheet…", command=self.html).pack(side="left")
@@ -193,6 +195,85 @@ class ExportView(tk.Frame):
         ttk.Button(r, text="Copy names for Lightroom filter", command=self.copy_names).pack(side="left", padx=px(8))
         tk.Label(c.body, text="Reports use the photo selection chosen on the left.", bg=T.SURF, fg=T.FAINT,
                  font=T.font("tiny"), anchor="w").pack(fill="x", pady=(px(6), 0))
+
+    def _build_proofing(self, grid) -> None:
+        c = T.Card(grid, "Client proofing gallery",
+                   "A web page your client opens in any browser (from a zip, USB stick or any web host) to heart "
+                   "the photos they want. They send you the list; import it here and those photos are marked. "
+                   "Uses the photo selection above, with your edits and watermark.")
+        c.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(0, px(12)))
+        cols = tk.Frame(c.body, bg=T.SURF)
+        cols.pack(fill="x")
+        form = tk.Frame(cols, bg=T.SURF)
+        form.pack(side="left", fill="x", expand=True)
+
+        def row(label):
+            r = tk.Frame(form, bg=T.SURF)
+            r.pack(fill="x", pady=1)
+            tk.Label(r, text=label, bg=T.SURF, fg=T.MUTE, width=11, anchor="w").pack(side="left")
+            return r
+
+        self.g_title = tk.StringVar()
+        ttk.Entry(row("Title"), textvariable=self.g_title).pack(side="left", fill="x", expand=True)
+        self.g_msg = tk.StringVar(value="Tap the heart on your favourites, then press Send my selection.")
+        ttk.Entry(row("Message"), textvariable=self.g_msg).pack(side="left", fill="x", expand=True)
+        self.g_email = tk.StringVar(value=self.app.settings.get("gallery_email", ""))
+        e = ttk.Entry(row("Your e-mail"), textvariable=self.g_email)
+        e.pack(side="left", fill="x", expand=True)
+        T.tip(e, "Optional. Adds an 'E-mail it' button that sends the client's list to you.")
+        r = row("Size")
+        self.g_size = ttk.Combobox(r, state="readonly", values=["1200 px", "1600 px", "2048 px"], width=10)
+        self.g_size.set("1600 px")
+        self.g_size.pack(side="left")
+        self.g_wm = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r, text="Watermark (from Share-ready)", variable=self.g_wm, style="Card.TCheckbutton").pack(
+            side="left", padx=px(10))
+        self.g_zip = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r, text="Also make a .zip to send", variable=self.g_zip, style="Card.TCheckbutton").pack(
+            side="left")
+        side = tk.Frame(cols, bg=T.SURF)
+        side.pack(side="right", fill="y", padx=(px(16), 0))
+        ttk.Button(side, text="Make gallery", style="Accent.TButton", command=self.make_gallery).pack(fill="x")
+        ttk.Button(side, text="Import client selection…", command=self.import_selection).pack(fill="x",
+                                                                                               pady=(px(6), 0))
+
+    def make_gallery(self) -> None:
+        lib = self.app.lib
+        if not lib:
+            return
+        photos = ex.select(lib, self._which())
+        if not photos:
+            return self.app.toast("No photos match that selection yet.", "warn")
+        from ..core import proofing as pf
+
+        title = self.g_title.get().strip() or lib.root.name
+        base = Path(self.dest_var.get().strip() or (lib.root.parent / f"{lib.root.name} - Selected"))
+        dest = base / f"{title} - gallery"
+        self.app.settings["gallery_email"] = self.g_email.get().strip()
+        opts = pf.GalleryOptions(destination=dest, title=title, message=self.g_msg.get().strip(),
+                                 email=self.g_email.get().strip(), long_edge=int(self.g_size.get().split()[0]),
+                                 watermark=self.web_wm.get() if self.g_wm.get() else "", make_zip=self.g_zip.get(),
+                                 artist=self.app.settings.get("artist", ""),
+                                 copyright=self.app.settings.get("copyright", ""))
+
+        def work(progress, stop):
+            return pf.make_gallery(lib, photos, opts, progress, stop)
+
+        def done(res):
+            index, n, errors = res
+            self.app.toast(f"Gallery of {n} photos ready" + (" (and a .zip to send)" if opts.make_zip else "") + "."
+                           + (f" {len(errors)} failed." if errors else ""), "warn" if errors else "ok")
+            fo.open_with_default_app(index)
+            fo.open_in_file_manager(dest.parent)
+
+        self.app.run_task("Making gallery", work, done)
+
+    def import_selection(self) -> None:
+        if not self.app.lib:
+            return self.app.toast("Open the shoot's folder first.", "warn")
+        from .dialogs import ImportSelectionDialog
+
+        ImportSelectionDialog(self.app)
 
     def _which(self) -> str:
         return next((k for k, v in ex.SELECTIONS.items() if v == self.sel_cb.get()), "picks")
@@ -204,6 +285,9 @@ class ExportView(tk.Frame):
             self.rej_count.configure(text="")
             return
         n = len(ex.select(lib, self._which()))
+        if getattr(self, "_g_title_for", None) != lib.root:
+            self.g_title.set(lib.root.name)
+            self._g_title_for = lib.root
         self.sel_count.configure(text=f"{n} photo{'s' if n != 1 else ''}")
         if not self.dest_var.get() or self._dest_auto:
             # Next to the shoot, not inside it (so exports don't show up as duplicates).
@@ -309,7 +393,8 @@ class ExportView(tk.Frame):
                                    quality=max(50, min(100, q)), keep_exif=self.web_exif.get(),
                                    watermark=self.web_wm.get(), position=self.web_pos.get(),
                                    opacity=float(self.web_op.get()), rename_template=self.ren_var.get().strip(),
-                                   apply_edits=self.web_edits.get())
+                                   apply_edits=self.web_edits.get(), artist=self.app.settings.get("artist", ""),
+                                   copyright=self.app.settings.get("copyright", ""))
 
     def preview_web(self) -> None:
         lib = self.app.lib

@@ -186,6 +186,7 @@ class ImagePane(tk.Canvas):
                 img = self._clip_overlay(_fit_resize(src, (dw, dh)))
                 frame = Image.new("RGB", (W, H), _rgb(T.GRID_BG))
                 frame.paste(img, ((W - dw) // 2, (H - dh) // 2))
+                self._fit_rect = ((W - dw) // 2, (H - dh) // 2, dw, dh)
                 prev = self._last_frame
                 self._last_frame = (self.photo.key, frame)
                 self._tk = ImageTk.PhotoImage(frame)
@@ -216,9 +217,30 @@ class ImagePane(tk.Canvas):
             self.create_image(ox, oy, image=self._tk, anchor="nw")
             label = f"{st.zoom * 100:.0f}%" + ("" if use_full or self.full is not None else " (loading full size…)")
             self._badge(W - px(10), H - px(10), label, anchor="se")
+        if st.zoom is None and st.overlay == "heatmap":
+            self._draw_faces()
         if self.active:
             self.create_rectangle(1, 1, W - 2, H - 2, outline=T.ACC, width=px(2))
         self._draw_info(W, H)
+
+    def _draw_faces(self) -> None:
+        """Face boxes with their eye sharpness, on top of the focus map."""
+        p = self.photo
+        rect = getattr(self, "_fit_rect", None)
+        if p is None or not p.faces or rect is None:
+            return
+        if p.edit and any(k in p.edit for k in ("crop", "rotate", "flip", "straighten")):
+            return  # the boxes were measured on the uncropped original
+        ox, oy, dw, dh = rect
+        for f in p.faces[:12]:
+            x, y, w, h = f["box"]
+            focus = f.get("focus")
+            col = T.MUTE if focus is None else T.score_color(focus)
+            x0, y0, x1, y1 = ox + x * dw, oy + y * dh, ox + (x + w) * dw, oy + (y + h) * dh
+            self.create_rectangle(x0 - 1, y0 - 1, x1 + 1, y1 + 1, outline="#000000", width=px(3))
+            self.create_rectangle(x0, y0, x1, y1, outline=col, width=px(2))
+            label = "eyes too small to judge" if focus is None else f"eyes {focus:.0f}"
+            self._badge(x0, y0 - px(4), label, anchor="sw", fg=col)
 
     def _render_stand_in(self, W: int, H: int) -> None:
         """While the preview decodes, show the grid thumbnail scaled up so the photo appears at once."""
@@ -501,7 +523,8 @@ class Loupe(tk.Frame):
         self.btn_heat = ttk.Button(right, text="Focus map (H)", style="PanelGhost.TButton",
                                    command=lambda: self.set_overlay("heatmap"))
         self.btn_heat.pack(side="left")
-        T.tip(self.btn_heat, "Colours each part of the frame by sharpness: green = sharp, red = soft.")
+        T.tip(self.btn_heat, "Colours each part of the frame by sharpness: green = sharp, red = soft. Faces are boxed "
+                                "with how sharp their eyes are.")
         self.btn_clip = ttk.Button(right, text="Clipping (K)", style="PanelGhost.TButton",
                                    command=lambda: self.set_overlay("clip"))
         self.btn_clip.pack(side="left")

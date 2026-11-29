@@ -44,6 +44,8 @@ class WebExportOptions:
     size_pct: float = 3.0  # text height as % of the long edge
     rename_template: str = ""
     apply_edits: bool = True  # develop edits made in the Edit screen (crop, exposure...)
+    artist: str = ""  # written to EXIF Artist when set
+    copyright: str = ""  # written to EXIF Copyright when set, e.g. "(c) 2026 Your Name"
 
 
 def _font(px_size: int) -> ImageFont.ImageFont:
@@ -83,8 +85,28 @@ def apply_watermark(img: Image.Image, text: str, position: str = "bottom-right",
     return Image.alpha_composite(base, layer).convert("RGB")
 
 
-def exif_bytes(p: Photo) -> Optional[bytes]:
-    """Camera EXIF for the output JPEG (orientation reset: the pixels are already upright)."""
+EXIF_ARTIST, EXIF_COPYRIGHT, EXIF_SOFTWARE = 0x013B, 0x8298, 0x0131
+
+
+def exif_bytes(p: Photo, artist: str = "", copyright: str = "", keep_camera: bool = True) -> Optional[bytes]:
+    """EXIF for the output JPEG: the camera's (orientation reset - the pixels are already upright) plus
+    your name and copyright notice when given."""
+    ex = _camera_exif(p) if keep_camera else None
+    if ex is None and not (artist or copyright):
+        return None
+    if ex is None:
+        ex = Image.Exif()
+    if artist:
+        ex[EXIF_ARTIST] = artist
+    if copyright:
+        ex[EXIF_COPYRIGHT] = copyright
+    try:
+        return ex.tobytes()
+    except Exception:
+        return None
+
+
+def _camera_exif(p: Photo):
     candidates = [p.display] + [f for f in p.files if f != p.display]
     for f in candidates:
         try:
@@ -104,7 +126,8 @@ def exif_bytes(p: Photo) -> Optional[bytes]:
                 ex = src.getexif()
                 if ex:
                     ex[0x0112] = 1
-                    return ex.tobytes()
+                    ex.tobytes()  # make sure it can be written back
+                    return ex
         except Exception:
             continue
     return None
@@ -126,24 +149,27 @@ def render_one(p: Photo, opts: WebExportOptions) -> Tuple[Optional[Image.Image],
     if opts.sharpen and opts.long_edge:
         img = img.filter(ImageFilter.UnsharpMask(radius=0.8, percent=60, threshold=2))
     img = apply_watermark(img, opts.watermark, opts.position, opts.opacity, opts.size_pct)
-    exif = exif_bytes(p) if opts.keep_exif else None
+    exif = exif_bytes(p, opts.artist, opts.copyright, keep_camera=opts.keep_exif)
     return img, exif, None
 
 
 def full_quality_options(destination: Path, quality: int = 95, long_edge: int = 0, apply_edits: bool = True,
-                         keep_exif: bool = True, rename_template: str = "") -> WebExportOptions:
+                         keep_exif: bool = True, rename_template: str = "", artist: str = "",
+                         copyright: str = "") -> WebExportOptions:
     """Options for 'Save as JPG': original size by default, no screen sharpening or watermark, EXIF kept."""
     return WebExportOptions(destination=Path(destination), long_edge=int(long_edge or 0), quality=quality,
                             sharpen=False, keep_exif=keep_exif, apply_edits=apply_edits,
-                            rename_template=rename_template)
+                            rename_template=rename_template, artist=artist, copyright=copyright)
 
 
 def save_as_jpg(lib: Library, photos: Sequence[Photo], destination: Path, quality: int = 95,
                 progress_cb: Optional[Callable[[int, int, str], None]] = None,
                 should_stop: Callable[[], bool] = lambda: False, long_edge: int = 0, apply_edits: bool = True,
-                keep_exif: bool = True, rename_template: str = "") -> Tuple[int, Journal, List[str]]:
+                keep_exif: bool = True, rename_template: str = "", artist: str = "",
+                copyright: str = "") -> Tuple[int, Journal, List[str]]:
     """Convert the given photos (RAW, HEIC, PNG, JPG...) to JPEGs, with their edits. Originals are untouched."""
-    opts = full_quality_options(destination, quality, long_edge, apply_edits, keep_exif, rename_template)
+    opts = full_quality_options(destination, quality, long_edge, apply_edits, keep_exif, rename_template,
+                                artist, copyright)
     return export_web(lib, photos, opts, progress_cb, should_stop)
 
 

@@ -73,6 +73,31 @@ def _estimate_noise_sigma(gray_f: np.ndarray) -> float:
     return float(np.sqrt(np.pi / 2) * np.mean(np.abs(conv)) / 6.0)
 
 
+def patch_sharpness(gray: np.ndarray, min_edges: int = 30) -> Optional[float]:
+    """Edge-steepness sharpness (0-100) of a small region such as the eyes, or None if it has too few edges.
+
+    Same measure as the whole-photo score (steepness of edges relative to their own contrast), so the
+    numbers are comparable.
+    """
+    if gray is None or min(gray.shape[:2]) < 8:
+        return None
+    I0 = gray.astype(np.float32)
+    noise = _estimate_noise_sigma(I0)
+    I = cv2.GaussianBlur(I0, (0, 0), 0.7)
+    gx = cv2.Sobel(I, cv2.CV_32F, 1, 0, ksize=3) / 4.0
+    gy = cv2.Sobel(I, cv2.CV_32F, 0, 1, ksize=3) / 4.0
+    G = cv2.magnitude(gx, gy)
+    k7 = np.ones((7, 7), np.uint8)
+    C = cv2.dilate(I, k7) - cv2.erode(I, k7)
+    # Faces have softer, lower-contrast detail than most scenes: a lower floor, still noise-aware.
+    contrast_floor = min(40.0, max(12.0, 5.0 * noise))
+    ridge = (G >= cv2.dilate(G, np.ones((3, 3), np.uint8)) - 1e-4) & (C > contrast_floor)
+    vals = (G / np.maximum(C, 1.0))[ridge]
+    if vals.size < min_edges:
+        return None
+    return to_score(float(np.percentile(vals, 90)))
+
+
 def compute_blur_signals(gray: np.ndarray) -> Dict:
     """Pure function of pixels. Expects a grey image ~1000-1600 px on the long edge."""
     I0 = gray.astype(np.float32)

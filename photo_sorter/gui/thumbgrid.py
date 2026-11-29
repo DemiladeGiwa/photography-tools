@@ -369,6 +369,8 @@ class ThumbGrid(tk.Frame):
             self._pill(bx, ty, f"G{p.group_id}", "#26282e", T.MUTE, anchor="sw", tag=tag)
         if p.is_blurry:
             self._pill(tx, ty, "BLUR", "#3a1d1d", "#ff9d97", anchor="se", tag=tag)
+        elif p.face_soft:
+            self._pill(tx, ty, "SOFT FACE", "#3a1d1d", "#ff9d97", anchor="se", tag=tag)
         # --- info strip
         iy = y + px(6) + self.img_h + px(6)
         name = p.name if len(p.name) <= 26 else p.name[:12] + "…" + p.name[-12:]

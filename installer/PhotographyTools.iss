@@ -2,7 +2,7 @@
 ; Run via:  python scripts\build_standalone.py   (or build.bat), which passes /DAppVersion.
 
 #ifndef AppVersion
-  #define AppVersion "4.4.0"
+  #define AppVersion "4.5.0"
 #endif
 
 [Setup]
@@ -24,6 +24,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=..\LICENSE
+; The app's "Update now" runs this installer with /SILENT: close the running copy, then start the new one.
+CloseApplications=yes
+RestartApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
@@ -44,3 +47,5 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\PhotographyTools\command"; 
 
 [Run]
 Filename: "{app}\PhotographyTools.exe"; Description: "Start Photography Tools"; Flags: nowait postinstall skipifsilent
+; After a one-click update from inside the app (silent install), start the new version again.
+Filename: "{app}\PhotographyTools.exe"; Flags: nowait; Check: WizardSilent

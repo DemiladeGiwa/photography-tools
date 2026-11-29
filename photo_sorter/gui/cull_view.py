@@ -29,6 +29,8 @@ class CullView(tk.Frame):
         self.grouped_var = tk.BooleanVar(value=False)
         self.collapse_var = tk.BooleanVar(value=False)
         self.edited_var = tk.BooleanVar(value=False)
+        self.faces_var = tk.BooleanVar(value=False)
+        self.face_soft_var = tk.BooleanVar(value=False)
         self.size_var = tk.IntVar(value=int(app.settings.get("thumb_size", 190)))
         self.visible: List[Photo] = []
 
@@ -129,6 +131,8 @@ class CullView(tk.Frame):
             (self.blurry_var, "Only blurry", "Photos below your sharpness threshold"),
             (self.grouped_var, "Only bursts / groups", "Photos that belong to a burst or similar-shot group"),
             (self.collapse_var, "Collapse groups to best", "Show just the best frame of each group"),
+            (self.faces_var, "Only with people", "Photos where faces were found"),
+            (self.face_soft_var, "Focus missed the face", "A face is in the photo but its eyes aren't sharp"),
             (self.edited_var, "Only edited", "Photos you've adjusted in Edit"),
         ):
             cb = ttk.Checkbutton(panel, text=text, variable=var, style="Panel.TCheckbutton", command=self.apply_filters)
@@ -194,7 +198,8 @@ class CullView(tk.Frame):
         self.label_var.set("")
         self._paint_labels()
         self.search_var.set("")
-        for v in (self.blurry_var, self.grouped_var, self.collapse_var, self.edited_var):
+        for v in (self.blurry_var, self.grouped_var, self.collapse_var, self.edited_var, self.faces_var,
+                  self.face_soft_var):
             v.set(False)
         self.apply_filters()
 
@@ -239,6 +244,8 @@ class CullView(tk.Frame):
         f.only_grouped = self.grouped_var.get()
         f.hide_non_best = self.collapse_var.get()
         f.only_edited = self.edited_var.get()
+        f.only_faces = self.faces_var.get()
+        f.only_face_soft = self.face_soft_var.get()
         self.app.settings["sort"] = self.sort_var.get()
         photos = lib.photos if lib else []
         self.visible = filter_and_sort(photos, f, self.sort_var.get())
@@ -366,6 +373,12 @@ class CullView(tk.Frame):
         ed.add_command(label=f"Auto tone{many}", command=lambda: app.auto_tone_photos(targets))
         ed.add_command(label=f"Auto tone + white balance{many}",
                        command=lambda: app.auto_tone_photos(targets, white_balance=True))
+        from ..core import looks as lk
+
+        lm = tk.Menu(ed, tearoff=0, bg=T.SURF, fg=T.TEXT, activebackground=T.ACC_DIM)
+        for name in lk.look_names():
+            lm.add_command(label=name, command=lambda n=name: app.apply_look_to(targets, n))
+        ed.add_cascade(label=f"Apply look{many}", menu=lm)
         ed.add_separator()
         ed.add_command(label="Copy edits          Ctrl+Shift+C", command=lambda: app.copy_edits(p),
                        state="normal" if p.edited else "disabled")
