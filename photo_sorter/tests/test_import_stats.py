@@ -1,4 +1,3 @@
-import shutil
 from datetime import datetime
 
 from photo_sorter.core import importer, stats

@@ -14,7 +14,9 @@ from ..core import blur_detector
 from ..core.constants import PREVIEW_MAX_DIM
 from ..core.library import FLAG_PICK, FLAG_REJECT, Photo
 from . import theme as T
+from .images import edit_sig
 from .theme import px
+
 
 def _rgb(hex_color: str):
     h = hex_color.lstrip("#")
@@ -72,6 +74,7 @@ class ImagePane(tk.Canvas):
         self._fade_item = None
         self._fit_key = None  # what the cached fit-to-window frame in self._tk shows
         self._preview_job = None
+        self._sig = ""  # edit signature of the photo shown (a new edit means a new preview)
         state.listeners.append(self.render_later)
         self.bind("<Configure>", lambda e: self.render_later())
         self.bind("<ButtonPress-1>", self._press)
@@ -83,9 +86,11 @@ class ImagePane(tk.Canvas):
 
     # ------------------------------------------------------------ data
     def set_photo(self, photo: Optional[Photo]) -> None:
-        if photo is self.photo and self.preview is not None:
+        sig = edit_sig(photo) if photo is not None else ""
+        if photo is self.photo and self.preview is not None and sig == self._sig:
             self.render_later()
             return
+        self._sig = sig
         import time as _t
 
         now = _t.perf_counter()
@@ -140,6 +145,8 @@ class ImagePane(tk.Canvas):
         p = self.photo
         if self.preview is not None:
             w, h = self.preview.size
+            if p is not None and p.edit and (p.edit.get("crop") or p.edit.get("straighten")):
+                return w, h  # cropped: the camera's pixel size no longer applies
             if p is not None and p.meta.width and p.meta.height:
                 mw, mh = p.meta.width, p.meta.height
                 if (mw > mh) != (w > h):
@@ -180,6 +187,7 @@ class ImagePane(tk.Canvas):
                 img = self._clip_overlay(_fit_resize(src, (dw, dh)))
                 frame = Image.new("RGB", (W, H), _rgb(T.GRID_BG))
                 frame.paste(img, ((W - dw) // 2, (H - dh) // 2))
+                self._fit_rect = ((W - dw) // 2, (H - dh) // 2, dw, dh)
                 prev = self._last_frame
                 self._last_frame = (self.photo.key, frame)
                 self._tk = ImageTk.PhotoImage(frame)
@@ -210,9 +218,30 @@ class ImagePane(tk.Canvas):
             self.create_image(ox, oy, image=self._tk, anchor="nw")
             label = f"{st.zoom * 100:.0f}%" + ("" if use_full or self.full is not None else " (loading full size…)")
             self._badge(W - px(10), H - px(10), label, anchor="se")
+        if st.zoom is None and st.overlay == "heatmap":
+            self._draw_faces()
         if self.active:
             self.create_rectangle(1, 1, W - 2, H - 2, outline=T.ACC, width=px(2))
         self._draw_info(W, H)
+
+    def _draw_faces(self) -> None:
+        """Face boxes with their eye sharpness, on top of the focus map."""
+        p = self.photo
+        rect = getattr(self, "_fit_rect", None)
+        if p is None or not p.faces or rect is None:
+            return
+        if p.edit and any(k in p.edit for k in ("crop", "rotate", "flip", "straighten")):
+            return  # the boxes were measured on the uncropped original
+        ox, oy, dw, dh = rect
+        for f in p.faces[:12]:
+            x, y, w, h = f["box"]
+            focus = f.get("focus")
+            col = T.MUTE if focus is None else T.score_color(focus)
+            x0, y0, x1, y1 = ox + x * dw, oy + y * dh, ox + (x + w) * dw, oy + (y + h) * dh
+            self.create_rectangle(x0 - 1, y0 - 1, x1 + 1, y1 + 1, outline="#000000", width=px(3))
+            self.create_rectangle(x0, y0, x1, y1, outline=col, width=px(2))
+            label = "eyes too small to judge" if focus is None else f"eyes {focus:.0f}"
+            self._badge(x0, y0 - px(4), label, anchor="sw", fg=col)
 
     def _render_stand_in(self, W: int, H: int) -> None:
         """While the preview decodes, show the grid thumbnail scaled up so the photo appears at once."""
@@ -316,9 +345,9 @@ class ImagePane(tk.Canvas):
             return
         parts = []
         if p.flag == FLAG_PICK:
-            self._badge(px(14), px(14), "✓ PICK", fg="#0b1f12", bg=T.PICK)
+            self._badge(px(14), px(14), "✓ Pick", fg="#0b1f12", bg=T.PICK)
         elif p.flag == FLAG_REJECT:
-            self._badge(px(14), px(14), "✕ REJECT", fg="#ffffff", bg=T.REJECT)
+            self._badge(px(14), px(14), "✕ Reject", fg="#ffffff", bg=T.REJECT)
         if p.rating:
             parts.append("★" * p.rating)
         if p.quality:
@@ -326,7 +355,7 @@ class ImagePane(tk.Canvas):
         if p.is_best:
             parts.append("Best of group")
         if parts:
-            self._badge(px(14), H - px(12), "   ".join(parts), anchor="sw")
+            self._badge(px(14), H - px(12), "  ·  ".join(parts), anchor="sw")
 
     # ------------------------------------------------------------ interaction
     def _press(self, e) -> None:
@@ -495,7 +524,8 @@ class Loupe(tk.Frame):
         self.btn_heat = ttk.Button(right, text="Focus map (H)", style="PanelGhost.TButton",
                                    command=lambda: self.set_overlay("heatmap"))
         self.btn_heat.pack(side="left")
-        T.tip(self.btn_heat, "Colours each part of the frame by sharpness: green = sharp, red = soft.")
+        T.tip(self.btn_heat, "Colours each part of the frame by sharpness: green = sharp, red = soft. Faces are boxed "
+                                "with how sharp their eyes are.")
         self.btn_clip = ttk.Button(right, text="Clipping (K)", style="PanelGhost.TButton",
                                    command=lambda: self.set_overlay("clip"))
         self.btn_clip.pack(side="left")
@@ -504,8 +534,9 @@ class Loupe(tk.Frame):
                    command=lambda: self.pane.toggle_zoom()).pack(side="left")
         self.title = tk.Label(bar, text="", bg=T.PANEL, fg=T.TEXT, font=T.font("h3"))
         self.title.pack(side="left", padx=px(8))
-        self.sub = tk.Label(bar, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"))
-        self.sub.pack(side="left", padx=px(4))
+        # anchor "w": when the bar is narrow the end of the line is cut, not the start
+        self.sub = tk.Label(bar, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"), anchor="w")
+        self.sub.pack(side="left", padx=px(4), fill="x", expand=True)
         self.strip = Filmstrip(self, app.images, on_pick=lambda p: app.views["cull"].grid.select(p))
         self.pane = ImagePane(self, app.images, self.state)
         if app.settings.get("filmstrip", True):
@@ -526,11 +557,11 @@ class Loupe(tk.Frame):
         self.title.configure(text=photo.name)
         info = [f"{index + 1} of {total}"]
         if photo.capture_time:
-            info.append(photo.capture_time.strftime("%Y-%m-%d %H:%M:%S"))
+            info.append(photo.capture_time.strftime("%d %b %Y, %H:%M"))
         summary = photo.meta.format_exif_summary()
         if summary != "No EXIF data":
             info.append(summary)
-        self.sub.configure(text="   ·   ".join(info))
+        self.sub.configure(text="  ·  ".join(info))
         self.pane.set_photo(photo)
 
     def refresh(self) -> None:
@@ -614,7 +645,7 @@ class CompareView(tk.Frame):
         best_q = max((p.quality_score for p in self.photos), default=0)
         for i, (pane, cap, p) in enumerate(zip(self.panes, self.captions, self.photos)):
             pane.active = (i == self.active)
-            flag = {"pick": "  ✓ PICK", "reject": "  ✕ REJECT"}.get(p.flag or "", "")
+            flag = {"pick": "  ✓ Pick", "reject": "  ✕ Reject"}.get(p.flag or "", "")
             crown = "  ★ highest quality" if p.quality and p.quality_score == best_q and len(self.photos) > 1 else ""
             q = f"   Q {p.quality_score:.0f} · S {p.sharpness_score:.0f} · E {p.exposure_score:.0f}" if p.quality else ""
             cap.configure(text=f"{p.name}{q}{flag}{crown}", bg=T.ACC_DIM if i == self.active else T.PANEL)

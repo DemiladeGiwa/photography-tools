@@ -9,6 +9,8 @@ from ..core import stats as st
 from . import theme as T
 from .theme import px
 
+BAR = "#4a4d57"  # neutral bars: readable on a card without competing with the amber "kept" part
+
 
 class BarChart(tk.Canvas):
     """Bars for photos (muted) with the picks portion in accent. Grows in when shown."""
@@ -50,7 +52,7 @@ class BarChart(tk.Canvas):
                 self.create_text(label_w - px(6), y + bar_h / 2, text=_clip(b.label, 26), fill=T.MUTE, font=f_small,
                                  anchor="e")
                 full = (W - label_w - px(70)) * b.count / peak * self._t
-                self.create_rectangle(label_w, y, label_w + full, y + bar_h, fill=T.SURF2, width=0)
+                self.create_rectangle(label_w, y, label_w + full, y + bar_h, fill=BAR, width=0)
                 pk = (W - label_w - px(70)) * b.picks / peak * self._t
                 if pk > 0:
                     self.create_rectangle(label_w, y, label_w + pk, y + bar_h, fill=T.ACC, width=0)
@@ -65,12 +67,12 @@ class BarChart(tk.Canvas):
             for i, b in enumerate(data):
                 x = px(4) + i * col + (col - bw) / 2
                 h = (base - px(6)) * b.count / peak * self._t
-                self.create_rectangle(x, base - h, x + bw, base, fill=T.SURF2, width=0)
+                self.create_rectangle(x, base - h, x + bw, base, fill=BAR, width=0)
                 hp = (base - px(6)) * b.picks / peak * self._t
                 if hp > 0:
                     self.create_rectangle(x, base - hp, x + bw, base, fill=T.ACC, width=0)
                 if i % step_labels == 0:
-                    self.create_text(x + bw / 2, base + px(9), text=b.label, fill=T.FAINT, font=f_small)
+                    self.create_text(x + bw / 2, base + px(9), text=b.label, fill=T.MUTE, font=f_small)
 
 
 def _clip(s: str, n: int) -> str:
@@ -93,6 +95,7 @@ class InsightsView(tk.Frame):
         tiles = tk.Frame(root, bg=T.BG)
         tiles.pack(fill="x", padx=px(24), pady=(px(6), px(12)))
         self.tiles = {}
+        self._tile_color = {}
         for i, (key, label, color) in enumerate((("total", "photos", T.TEXT), ("picks", "picks", T.PICK),
                                                 ("keeper", "keeper rate", T.ACC), ("rejects", "rejects", T.REJECT),
                                                 ("blurry", "blurry", T.WARN), ("quality", "avg quality", T.INFO))):
@@ -103,6 +106,7 @@ class InsightsView(tk.Frame):
             v.pack(anchor="w")
             tk.Label(f, text=label, bg=T.SURF, fg=T.MUTE, font=T.font("small")).pack(anchor="w")
             self.tiles[key] = v
+            self._tile_color[key] = color
 
         grid = tk.Frame(root, bg=T.BG)
         grid.pack(fill="both", expand=True, padx=px(24), pady=(0, px(24)))
@@ -147,6 +151,10 @@ class InsightsView(tk.Frame):
         T.count_up(self.tiles["rejects"], s.rejects)
         T.count_up(self.tiles["blurry"], s.blurry)
         T.count_up(self.tiles["quality"], s.avg_quality or 0)
+        values = {"total": s.total, "picks": s.picks, "keeper": s.picks, "rejects": s.rejects,
+                  "blurry": s.blurry, "quality": s.avg_quality or 0}
+        for key, v in values.items():  # a zero is a neutral fact, not good or bad news
+            self.tiles[key].configure(fg=self._tile_color[key] if v else T.MUTE)
         self.charts["timeline"].set(s.timeline)
         self.charts["quality"].set(s.quality_hist)
         self.charts["sharp"].set(s.sharpness_hist)

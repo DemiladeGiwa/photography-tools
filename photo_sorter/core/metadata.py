@@ -10,7 +10,8 @@ point every caller should use, and its result is what gets cached by
 
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+import re
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -18,7 +19,7 @@ from typing import Optional
 from .constants import RAW_EXTS
 
 try:
-    from PIL import Image, ExifTags
+    from PIL import Image
 
     HAS_PIL = True
 except ImportError:
@@ -64,12 +65,12 @@ class PhotoMetadata:
         if self.focal_length:
             parts.append(f"{self.focal_length:.0f}mm")
         if self.f_number:
-            parts.append(f"f/{self.f_number:.1f}")
+            parts.append(f"f/{self.f_number:.1f}".replace(".0", ""))
         if self.exposure_time:
             parts.append(f"{self.exposure_time}s" if not self.exposure_time.endswith("s") else self.exposure_time)
         if self.iso:
             parts.append(f"ISO {self.iso}")
-        return "  \u2022  ".join(parts) if parts else "No EXIF data"
+        return "  ·  ".join(parts) if parts else "No EXIF data"
 
     def to_json(self) -> dict:
         return asdict(self)
@@ -79,6 +80,10 @@ class PhotoMetadata:
         # Filter out unknown keys for backwards compatibility
         valid_keys = PhotoMetadata.__annotations__.keys()
         clean = {k: v for k, v in d.items() if k in valid_keys}
+        exp = clean.get("exposure_time")
+        if isinstance(exp, str) and exp.startswith("("):  # cached by an older version as "(1, 250)"
+            nums = re.findall(r"[\d.]+", exp)
+            clean["exposure_time"] = _safe_exposure_str(tuple(float(n) for n in nums)) if len(nums) == 2 else None
         return PhotoMetadata(**clean)
 
 
@@ -116,6 +121,9 @@ def _safe_float(val) -> Optional[float]:
             v = val.values[0]
             if hasattr(v, "num") and hasattr(v, "den"):
                 return float(v.num) / float(v.den) if v.den else None
+        if isinstance(val, (tuple, list)) and len(val) == 2:  # some writers store rationals as (num, den)
+            num, den = float(val[0]), float(val[1])
+            return num / den if den else None
         return float(val)
     except Exception:
         return None
@@ -127,13 +135,13 @@ def _safe_exposure_str(val) -> Optional[str]:
     try:
         f = _safe_float(val)
         if f is None or f <= 0:
-            return str(val)
+            return None
         if f < 0.5:
             denom = int(round(1.0 / f))
             return f"1/{denom}"
-        return f"{f:.1f}"
+        return f"{f:.1f}".rstrip("0").rstrip(".")
     except Exception:
-        return str(val)
+        return None
 
 
 def _from_pil(path: Path) -> PhotoMetadata:

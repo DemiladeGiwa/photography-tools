@@ -25,7 +25,7 @@ SKIP_DIR_NAMES = {CACHE_DIRNAME, "$RECYCLE.BIN", "System Volume Information", "_
                   "_Deleted (exported)"}
 
 # Bump whenever analysis output changes shape, so stale cache rows are recomputed.
-ANALYSIS_VERSION = 5  # 5: JPEGs decoded with DCT scaling (faster; sharpness shifts by ~1 point)
+ANALYSIS_VERSION = 6  # 6: faces + eye focus; 5: JPEGs decoded with DCT scaling
 
 # Longest edge (px) decoded for analysis. Sharpness is measured at this size
 # (so missed focus is still visible); everything else uses FEATURE_MAX_DIM.

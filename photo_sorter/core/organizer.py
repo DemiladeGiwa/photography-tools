@@ -257,7 +257,7 @@ def apply_plan(
 
 def remove_empty_subfolders(root: Path) -> int:
     removed = 0
-    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
+    for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
         d = Path(dirpath)
         if d == Path(root) or any(part.startswith(".") for part in d.relative_to(root).parts):
             continue

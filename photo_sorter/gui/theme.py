@@ -63,6 +63,29 @@ def font(name: str) -> tkfont.Font:
     return _fonts[name]
 
 
+def _indicators(root: tk.Tk, s: ttk.Style) -> None:
+    """Drawn check box and radio button indicators (clam's default check box is a crossed square)."""
+    from . import icons
+
+    size = px(15)
+    img = icons.indicator_images(root, size, px(7), box=FAINT, box_hover=MUTE, fill=ACC, mark=ACC_TEXT,
+                                 disabled=LINE)
+    for kind, widget in (("check", "Checkbutton"), ("radio", "Radiobutton")):
+        name = f"Drawn.{widget}.indicator"
+        if name not in s.element_names():
+            s.element_create(name, "image", img[f"{kind}-off"],
+                             ("disabled", "selected", img[f"{kind}-disabled-on"]),
+                             ("disabled", img[f"{kind}-disabled"]),
+                             ("selected", img[f"{kind}-on"]),
+                             ("alternate", img["check-mixed"] if kind == "check" else img[f"{kind}-off"]),
+                             ("active", img[f"{kind}-hover"]),
+                             sticky="w")
+        s.layout(f"T{widget}", [(f"{widget}.padding", {"sticky": "nswe", "children": [
+            (name, {"side": "left", "sticky": ""}),
+            (f"{widget}.focus", {"side": "left", "sticky": "w", "children": [
+                (f"{widget}.label", {"sticky": "nswe"})]})]})])
+
+
 def setup(root: tk.Tk) -> None:
     """Create fonts and ttk styles. Call once after creating the root."""
     global _scale
@@ -114,25 +137,26 @@ def setup(root: tk.Tk) -> None:
     s.map("TButton", background=[("disabled", SURF), ("pressed", LINE), ("active", "#353842")],
           foreground=[("disabled", FAINT)])
     s.configure("Accent.TButton", background=ACC, foreground=ACC_TEXT, font=_fonts["bold"])
-    s.map("Accent.TButton", background=[("disabled", ACC_DIM), ("pressed", "#c98a2e"), ("active", "#f0b356")],
-          foreground=[("disabled", "#3a3020")])
+    s.map("Accent.TButton", background=[("disabled", SURF2), ("pressed", "#c98a2e"), ("active", "#f0b356")],
+          foreground=[("disabled", FAINT)])
     s.configure("Danger.TButton", background="#3a2023", foreground="#ffb4ae")
-    s.map("Danger.TButton", background=[("active", "#4b2629"), ("pressed", "#5a2c30")])
+    s.map("Danger.TButton", background=[("disabled", SURF), ("active", "#4b2629"), ("pressed", "#5a2c30")],
+          foreground=[("disabled", FAINT)])
     s.configure("Ghost.TButton", background=BG, foreground=MUTE, padding=(px(8), px(4)))
     s.map("Ghost.TButton", background=[("active", SURF)], foreground=[("active", TEXT)])
     s.configure("PanelGhost.TButton", background=PANEL, foreground=MUTE, padding=(px(8), px(4)))
     s.map("PanelGhost.TButton", background=[("active", SURF)], foreground=[("active", TEXT)])
     s.configure("Small.TButton", padding=(px(8), px(3)), font=_fonts["small"])
 
-    s.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorbackground=SURF,
-                indicatorforeground=ACC, padding=(0, px(2)))
-    s.map("TCheckbutton", background=[("active", BG)], indicatorbackground=[("selected", SURF2), ("active", SURF2)])
+    _indicators(root, s)
+    s.configure("TCheckbutton", background=BG, foreground=TEXT, padding=(0, px(2)))
+    s.map("TCheckbutton", background=[("active", BG)], foreground=[("disabled", FAINT)])
     s.configure("Panel.TCheckbutton", background=PANEL)
     s.map("Panel.TCheckbutton", background=[("active", PANEL)])
     s.configure("Card.TCheckbutton", background=SURF)
     s.map("Card.TCheckbutton", background=[("active", SURF)])
-    s.configure("TRadiobutton", background=BG, foreground=TEXT, indicatorbackground=SURF, indicatorforeground=ACC)
-    s.map("TRadiobutton", background=[("active", BG)])
+    s.configure("TRadiobutton", background=BG, foreground=TEXT, padding=(0, px(2)))
+    s.map("TRadiobutton", background=[("active", BG)], foreground=[("disabled", FAINT)])
     s.configure("Card.TRadiobutton", background=SURF)
     s.map("Card.TRadiobutton", background=[("active", SURF)])
 
@@ -321,10 +345,10 @@ def fade_in_window(root: tk.Tk, duration_ms: int = 220) -> None:
 
 
 class Toast:
-    """Message card that slides up in the bottom-right corner, with an optional action (e.g. Undo)."""
+    """Message card that slides up at the bottom centre (clear of the side panels), with an optional
+    action (e.g. Undo). A thin coloured edge says what kind of message it is."""
 
     _current: Optional["Toast"] = None
-    ICONS = {"ok": "✓", "error": "✕", "warn": "!", "info": "i"}
 
     def __init__(self, root: tk.Tk, message: str, kind: str = "info", ms: int = 3600,
                  action: Optional[Tuple[str, Callable]] = None):
@@ -336,8 +360,7 @@ class Toast:
         self.frame = tk.Frame(root, bg=LINE)
         inner = tk.Frame(self.frame, bg=SURF2)
         inner.pack(padx=1, pady=1, fill="both")
-        tk.Label(inner, text=self.ICONS.get(kind, "i"), bg=color, fg="#101010", font=font("bold"),
-                 width=2, padx=px(4)).pack(side="left", fill="y")
+        tk.Frame(inner, bg=color, width=px(4)).pack(side="left", fill="y")
         msg = tk.Label(inner, text=message, bg=SURF2, fg=TEXT, font=font("body"), justify="left",
                        wraplength=px(380), padx=px(12), pady=px(10))
         msg.pack(side="left")
@@ -355,7 +378,7 @@ class Toast:
         self._after = root.after(ms, self.close)
 
     def _place(self):
-        self.frame.place(relx=1.0, rely=1.0, x=-px(18), y=self._y, anchor="se")
+        self.frame.place(relx=0.5, rely=1.0, y=self._y, anchor="s")
 
     def _slide(self, y):
         self._y = y
