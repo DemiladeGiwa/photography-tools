@@ -533,8 +533,9 @@ class Loupe(tk.Frame):
                    command=lambda: self.pane.toggle_zoom()).pack(side="left")
         self.title = tk.Label(bar, text="", bg=T.PANEL, fg=T.TEXT, font=T.font("h3"))
         self.title.pack(side="left", padx=px(8))
-        self.sub = tk.Label(bar, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"))
-        self.sub.pack(side="left", padx=px(4))
+        # anchor "w": when the bar is narrow the end of the line is cut, not the start
+        self.sub = tk.Label(bar, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"), anchor="w")
+        self.sub.pack(side="left", padx=px(4), fill="x", expand=True)
         self.strip = Filmstrip(self, app.images, on_pick=lambda p: app.views["cull"].grid.select(p))
         self.pane = ImagePane(self, app.images, self.state)
         if app.settings.get("filmstrip", True):
@@ -555,11 +556,11 @@ class Loupe(tk.Frame):
         self.title.configure(text=photo.name)
         info = [f"{index + 1} of {total}"]
         if photo.capture_time:
-            info.append(photo.capture_time.strftime("%Y-%m-%d %H:%M:%S"))
+            info.append(photo.capture_time.strftime("%d %b %Y, %H:%M"))
         summary = photo.meta.format_exif_summary()
         if summary != "No EXIF data":
             info.append(summary)
-        self.sub.configure(text="   ·   ".join(info))
+        self.sub.configure(text="  ·  ".join(info))
         self.pane.set_photo(photo)
 
     def refresh(self) -> None:

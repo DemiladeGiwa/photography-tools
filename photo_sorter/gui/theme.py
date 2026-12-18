@@ -321,10 +321,10 @@ def fade_in_window(root: tk.Tk, duration_ms: int = 220) -> None:
 
 
 class Toast:
-    """Message card that slides up in the bottom-right corner, with an optional action (e.g. Undo)."""
+    """Message card that slides up at the bottom centre (clear of the side panels), with an optional
+    action (e.g. Undo). A thin coloured edge says what kind of message it is."""
 
     _current: Optional["Toast"] = None
-    ICONS = {"ok": "✓", "error": "✕", "warn": "!", "info": "i"}
 
     def __init__(self, root: tk.Tk, message: str, kind: str = "info", ms: int = 3600,
                  action: Optional[Tuple[str, Callable]] = None):
@@ -336,8 +336,7 @@ class Toast:
         self.frame = tk.Frame(root, bg=LINE)
         inner = tk.Frame(self.frame, bg=SURF2)
         inner.pack(padx=1, pady=1, fill="both")
-        tk.Label(inner, text=self.ICONS.get(kind, "i"), bg=color, fg="#101010", font=font("bold"),
-                 width=2, padx=px(4)).pack(side="left", fill="y")
+        tk.Frame(inner, bg=color, width=px(4)).pack(side="left", fill="y")
         msg = tk.Label(inner, text=message, bg=SURF2, fg=TEXT, font=font("body"), justify="left",
                        wraplength=px(380), padx=px(12), pady=px(10))
         msg.pack(side="left")
@@ -355,7 +354,7 @@ class Toast:
         self._after = root.after(ms, self.close)
 
     def _place(self):
-        self.frame.place(relx=1.0, rely=1.0, x=-px(18), y=self._y, anchor="se")
+        self.frame.place(relx=0.5, rely=1.0, y=self._y, anchor="s")
 
     def _slide(self, y):
         self._y = y
