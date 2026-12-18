@@ -27,7 +27,7 @@ from . import theme as T
 from .images import save_edit_thumb
 from .theme import px
 from .viewer import Filmstrip
-from .widgets import EditSlider, Histogram, IconButton
+from .widgets import CurveEditor, EditSlider, Histogram, IconButton
 
 WORK_DIM = 1800  # long edge of the image kept in memory while editing
 FAST_DIM = 900  # proxy rendered while a slider is being dragged
@@ -224,9 +224,9 @@ class EditView(tk.Frame):
         self.btn_clip = IconButton(right, "Clipping", self.toggle_clip, "Show blown highlights (red) and crushed "
                                                                         "shadows (blue)  ·  K")
         self.btn_clip.pack(side="right")
-        self.btn_crop = IconButton(right, "⛶  Crop", self.toggle_crop, "Crop and straighten  ·  R")
+        self.btn_crop = IconButton(right, "Crop", self.toggle_crop, "Crop and straighten  ·  R", icon="crop")
         self.btn_crop.pack(side="right")
-        self.btn_before = IconButton(right, "◐  Before", self.toggle_before, "Show the original  ·  \\")
+        self.btn_before = IconButton(right, "Before", self.toggle_before, "Show the original  ·  \\", icon="compare")
         self.btn_before.pack(side="right")
         tk.Frame(right, bg=T.LINE, width=1).pack(side="right", fill="y", padx=px(8), pady=px(6))
         self.btn_100 = IconButton(right, "100%", lambda: self.set_zoom(1.0),
@@ -273,6 +273,7 @@ class EditView(tk.Frame):
                                justify="left", wraplength=px(272), height=2)
         self.status.pack(fill="x", pady=(px(6), 0))
 
+        tk.Frame(panel, bg=T.LINE, height=1).pack(fill="x", pady=(px(8), 0))
         sf = T.ScrollFrame(panel, bg=T.PANEL)
         sf.pack(fill="both", expand=True)
         body = sf.inner
@@ -280,7 +281,7 @@ class EditView(tk.Frame):
         # --- auto + treatment
         row = tk.Frame(body, bg=T.PANEL)
         row.pack(fill="x", padx=px(14), pady=(px(12), px(2)))
-        b = ttk.Button(row, text="✦ Auto", style="Accent.TButton", command=self.auto_tone)
+        b = ttk.Button(row, text="Auto", style="Accent.TButton", command=self.auto_tone)
         b.pack(side="left", expand=True, fill="x")
         T.tip(b, "Lightroom-style Auto: sets exposure, contrast, highlights, shadows, whites and blacks for this "
                  "photo (A). Works from the RAW data for RAW files.")
@@ -295,10 +296,13 @@ class EditView(tk.Frame):
         groups: Dict[str, List[dv.Slider]] = {}
         for sl in dv.SLIDERS:
             groups.setdefault(sl.group, []).append(sl)
-        order = ["White balance", "Light", "Presence", "Colour mixer", "Colour grading", "Detail", "Effects", "Crop"]
+        order = ["White balance", "Light", "Tone curve", "Presence", "Colour mixer", "Colour grading", "Detail", "Effects", "Crop"]
         for group in order + [g for g in groups if g not in order]:
             if group == "Colour mixer":
                 self._build_mixer(body)
+                continue
+            if group == "Tone curve":
+                self._build_curve(body)
                 continue
             sliders = groups.get(group, [])
             if not sliders:
@@ -346,6 +350,27 @@ class EditView(tk.Frame):
                     chip.configure(fg=T.ACC)
                     chip.bind("<Button-3>", lambda e, n=name: self._look_menu(e, n))
                     T.tip(chip, "Your look. Hover to preview, click to apply, right-click to delete.")
+
+    def _build_curve(self, body: tk.Frame) -> None:
+        sec = self._section(body, "Tone curve", ["curve"])
+        self.curve = CurveEditor(sec, self.on_curve)
+        self.curve.pack(fill="x")
+        tk.Label(sec, text="Click to add a point, drag to shape. Double-click a point to remove it.", bg=T.PANEL,
+                 fg=T.FAINT, font=T.font("tiny"), anchor="w", justify="left", wraplength=px(272)).pack(
+            fill="x", pady=(px(4), 0))
+
+    def on_curve(self, points: Optional[tuple], final: bool) -> None:
+        if self.photo is None:
+            return
+        self.settings.curve = dv.clean_curve(points)
+        if final:
+            self.curve.set(self.settings.curve)
+            self.commit()
+            self.request_render()
+        elif self.zoom is not None and not self.crop_mode:
+            self.display()
+        else:
+            self.request_render(fast=True)
 
     def _build_mixer(self, body: tk.Frame) -> None:
         sec = self._section(body, "Colour mixer", list(dv.HSL_KEYS))
@@ -397,14 +422,15 @@ class EditView(tk.Frame):
         self.aspect.set("Original")
         self.aspect.pack(side="left", padx=px(6))
         self.aspect.bind("<<ComboboxSelected>>", lambda e: self.set_aspect(self.aspect.get()))
-        b = IconButton(r, "⇄", self.swap_aspect, "Swap portrait / landscape", padx=6)
+        b = IconButton(r, "", self.swap_aspect, "Swap portrait / landscape", padx=5, icon="swap")
         b.pack(side="left")
         r = tk.Frame(sec, bg=T.PANEL)
         r.pack(fill="x", pady=(0, px(6)))
-        for text, cmd, tiptext in (("⟲", lambda: self.rotate(-1), "Rotate left"),
-                                   ("⟳", lambda: self.rotate(1), "Rotate right"),
-                                   ("⇋", self.flip, "Flip horizontally")):
-            IconButton(r, text, cmd, tiptext, font="h3", padx=8, pady=1).pack(side="left", padx=(0, px(2)))
+        for icon, cmd, tiptext in (("rotate-left", lambda: self.rotate(-1), "Rotate left"),
+                                   ("rotate-right", lambda: self.rotate(1), "Rotate right"),
+                                   ("flip", self.flip, "Flip horizontally")):
+            IconButton(r, "", cmd, tiptext, padx=6, pady=4, icon=icon, icon_size=17).pack(side="left",
+                                                                                         padx=(0, px(2)))
         IconButton(r, "Level", self.auto_straighten, "Auto straighten: levels the horizon or the verticals",
                    font="small", padx=6, pady=3).pack(side="left", padx=(px(4), 0))
         self.crop_tool_btn = ttk.Button(r, text="Crop tool", style="Small.TButton", command=self.toggle_crop)
@@ -561,6 +587,7 @@ class EditView(tk.Frame):
                     self._shown_seq = seq
                     self.rgb, self.rgb_crop_mode = rgb, crop_mode
                     self.hist.set(*hist)
+                    self.curve.set_histogram(hist[0][3])
                     self.display()
                     final = seq == self.seq and not self._full_pending()
                     if (final and not crop_mode and self._thumb_dirty and self.photo is not None
@@ -874,6 +901,7 @@ class EditView(tk.Frame):
             w.set(getattr(s, k))
         self.treatment.set("bw" if s.bw else "color")
         self.aspect.set(s.aspect)
+        self.curve.set(s.curve)
 
     def on_slider(self, key: str, value: float, final: bool) -> None:
         if self.photo is None:

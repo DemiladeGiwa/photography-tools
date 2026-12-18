@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..core.constants import ALL_EXTS
+from . import icons
 from . import theme as T
 from .theme import px
 
@@ -63,8 +64,8 @@ class WelcomeView(tk.Frame):
 
         actions = tk.Frame(self.wrap, bg=T.BG)
         actions.pack(fill="x", pady=(px(26), px(8)))
-        self._action_card(actions, "▦", "Open a folder", "Photos already on your computer", app.open_folder, 0)
-        self._action_card(actions, "⤓", "Import from card", "Copy from a memory card, sorted by date",
+        self._action_card(actions, "folder", "Open a folder", "Photos already on your computer", app.open_folder, 0)
+        self._action_card(actions, "import", "Import from card", "Copy from a memory card, sorted by date",
                           lambda: app.switch_view("import"), 1)
 
         tk.Label(self.wrap, text="RECENT", bg=T.BG, fg=T.FAINT, font=T.font("tiny"), anchor="w").pack(
@@ -99,10 +100,10 @@ class WelcomeView(tk.Frame):
         f = tk.Frame(parent, bg=T.SURF, cursor="hand2", highlightthickness=1, highlightbackground=T.LINE)
         f.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else px(12), 0))
         parent.columnconfigure(col, weight=1, uniform="a")
-        i = tk.Label(f, text=icon, bg=T.SURF, fg=T.ACC, font=T.font("big"), padx=px(16), pady=px(14))
-        i.pack(side="left")
+        i = tk.Label(f, image=icons.get(self, icon, px(26), T.ACC), bg=T.SURF)
+        i.pack(side="left", padx=(px(18), px(14)), pady=px(16))
         tf = tk.Frame(f, bg=T.SURF)
-        tf.pack(side="left", padx=(0, px(22)))
+        tf.pack(side="left", padx=(0, px(22)), pady=px(14))
         a = tk.Label(tf, text=title, bg=T.SURF, fg=T.TEXT, font=T.font("h2"), anchor="w")
         a.pack(anchor="w")
         b = tk.Label(tf, text=sub, bg=T.SURF, fg=T.MUTE, font=T.font("small"), anchor="w")

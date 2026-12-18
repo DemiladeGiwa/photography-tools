@@ -138,7 +138,7 @@ class App(TaskRunnerMixin, DecisionsMixin, EditsMixin, tk.Tk):
         bar = tk.Frame(self, bg=T.PANEL, height=px(52))
         bar.pack(fill="x")
         bar.pack_propagate(False)
-        tk.Label(bar, text="◉", bg=T.PANEL, fg=T.ACC, font=T.font("h1")).pack(side="left", padx=(px(16), px(4)))
+        tk.Label(bar, image=icons.get(self, "logo", px(22), T.ACC), bg=T.PANEL).pack(side="left", padx=(px(16), px(8)))
         tk.Label(bar, text="Photography Tools", bg=T.PANEL, fg=T.TEXT, font=T.font("h2")).pack(side="left")
         tk.Frame(bar, bg=T.LINE, width=1).pack(side="left", fill="y", padx=px(14), pady=px(12))
         ttk.Button(bar, text="Open folder…", command=self.open_folder).pack(side="left")
@@ -496,7 +496,7 @@ class App(TaskRunnerMixin, DecisionsMixin, EditsMixin, tk.Tk):
             self.analyse_btn.configure(text=f"Analyse {n} photos", style="Accent.TButton")
             self.task_label.configure(text="")
         else:
-            self.analyse_btn.configure(text="✓ Analysed", style="TButton")
+            self.analyse_btn.configure(text="Analysed", style="TButton")
             errs = sum(1 for p in lib.photos if p.error)
             self.task_label.configure(text=f"{errs} files couldn't be read" if errs else "",
                                       fg=T.WARN if errs else T.MUTE)

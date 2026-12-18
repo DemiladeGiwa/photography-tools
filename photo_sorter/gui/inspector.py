@@ -237,7 +237,7 @@ class Inspector(tk.Frame):
         self.info_rows: Dict[str, _Row] = {k: _Row(self.w_info.body, k)
                                            for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Faces", "Files", "Edits")}
         self.w_files = tk.Frame(inner, bg=T.PANEL)
-        b = ttk.Button(self.w_files, text="◐ Edit", style="Small.TButton",
+        b = ttk.Button(self.w_files, text="Edit", style="Small.TButton",
                        command=lambda: self.photo and self.app.open_editor(self.photo))
         b.pack(side="left", padx=(0, px(4)))
         T.tip(b, "Exposure, colour, crop and more (E). Applied when you save JPGs.")

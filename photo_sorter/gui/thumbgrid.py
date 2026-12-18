@@ -354,23 +354,23 @@ class ThumbGrid(tk.Frame):
         # --- badges over the image
         bx, by = cx - iw // 2 + px(5), cy - ih // 2 + px(5)
         if p.flag == FLAG_PICK:
-            self._pill(bx, by, "✓ PICK", T.PICK, "#0b1f12", tag=tag)
+            self._pill(bx, by, "✓ Pick", T.PICK, "#0b1f12", tag=tag)
         elif p.flag == FLAG_REJECT:
-            self._pill(bx, by, "✕ REJECT", T.REJECT, "#2a0b0a", tag=tag)
+            self._pill(bx, by, "✕ Reject", T.REJECT, "#2a0b0a", tag=tag)
         tx = cx + iw // 2 - px(5)
         if p.has_raw:
             self._pill(tx, by, p.type_label, "#26282e", T.MUTE, anchor="ne", tag=tag)
         if p.edited:
-            self._pill(tx, by + (px(18) if p.has_raw else 0), "◐ EDITED", "#2d2717", T.ACC, anchor="ne", tag=tag)
+            self._pill(tx, by + (px(18) if p.has_raw else 0), "Edited", "#2d2717", T.ACC, anchor="ne", tag=tag)
         ty = cy + ih // 2 - px(5)
         if p.is_best:
-            self._pill(bx, ty, "★ BEST", T.ACC, T.ACC_TEXT, anchor="sw", tag=tag)
+            self._pill(bx, ty, "★ Best", T.ACC, T.ACC_TEXT, anchor="sw", tag=tag)
         elif p.group_id:
             self._pill(bx, ty, f"G{p.group_id}", "#26282e", T.MUTE, anchor="sw", tag=tag)
         if p.is_blurry:
-            self._pill(tx, ty, "BLUR", "#3a1d1d", "#ff9d97", anchor="se", tag=tag)
+            self._pill(tx, ty, "Blurry", "#3a1d1d", "#ff9d97", anchor="se", tag=tag)
         elif p.face_soft:
-            self._pill(tx, ty, "SOFT FACE", "#3a1d1d", "#ff9d97", anchor="se", tag=tag)
+            self._pill(tx, ty, "Soft face", "#3a1d1d", "#ff9d97", anchor="se", tag=tag)
         # --- info strip
         iy = y + px(6) + self.img_h + px(6)
         name = p.name if len(p.name) <= 26 else p.name[:12] + "…" + p.name[-12:]

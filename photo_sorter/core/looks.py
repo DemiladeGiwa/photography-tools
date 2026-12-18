@@ -18,7 +18,7 @@ from .develop import GRADE_KEYS, HSL_KEYS, EditSettings
 LOOKS_FILE = Path.home() / ".photo_sorter" / "edit_presets.json"
 GEOMETRY_KEYS = ("crop", "rotate", "flip", "straighten", "aspect")
 # Reset whenever a look is applied, so switching looks doesn't stack their effects.
-CREATIVE_KEYS = ("bw", "vignette", "grain") + HSL_KEYS + GRADE_KEYS
+CREATIVE_KEYS = ("bw", "vignette", "grain", "curve") + HSL_KEYS + GRADE_KEYS
 
 BUILTIN_LOOKS: Dict[str, dict] = {
     "Vivid": {"contrast": 18, "vibrance": 30, "saturation": 6, "clarity": 12},

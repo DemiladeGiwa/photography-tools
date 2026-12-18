@@ -278,17 +278,19 @@ class Histogram(tk.Canvas):
 
 
 class IconButton(tk.Label):
-    """Flat text/icon button with hover, for toolbars."""
+    """Flat toolbar button with hover: text, a drawn icon (``icon=`` a name from ``icons``), or both."""
 
     def __init__(self, parent, text: str, command: Callable, tip: str = "", bg: str = T.PANEL, fg: str = T.MUTE,
-                 font: str = "body", padx: int = 9, pady: int = 4):
+                 font: str = "body", padx: int = 9, pady: int = 4, icon: Optional[str] = None, icon_size: int = 16):
         super().__init__(parent, text=text, bg=bg, fg=fg, font=T.font(font), padx=px(padx), pady=px(pady),
-                         cursor="hand2")
+                         cursor="hand2", compound="left")
         self._bg, self._fg, self.command = bg, fg, command
+        self.icon, self.icon_size = icon, icon_size
         self.active = False
         self.bind("<Button-1>", lambda e: self.command())
-        self.bind("<Enter>", lambda e: self.configure(bg=T.SURF2 if not self.active else T.ACC, fg=T.TEXT if not self.active else T.ACC_TEXT))
+        self.bind("<Enter>", lambda e: self._paint(hover=True))
         self.bind("<Leave>", lambda e: self._paint())
+        self._paint()
         if tip:
             T.tip(self, tip)
 
@@ -296,5 +298,194 @@ class IconButton(tk.Label):
         self.active = on
         self._paint()
 
-    def _paint(self) -> None:
-        self.configure(bg=T.ACC if self.active else self._bg, fg=T.ACC_TEXT if self.active else self._fg)
+    def _paint(self, hover: bool = False) -> None:
+        if self.active:
+            bg, fg = T.ACC, T.ACC_TEXT
+        elif hover:
+            bg, fg = T.SURF2, T.TEXT
+        else:
+            bg, fg = self._bg, self._fg
+        self.configure(bg=bg, fg=fg)
+        if self.icon:
+            from . import icons
+
+            img = icons.get(self, self.icon, px(self.icon_size), fg)
+            self.configure(image=img)
+            self._img = img
+            if self.cget("text"):
+                self.configure(text=" " + self.cget("text").lstrip())
+
+
+class CurveEditor(tk.Canvas):
+    """Point tone curve. Click to add a point, drag to move it, double-click (or right-click) a point to
+    remove it. The end points move only up and down. Arrow keys nudge the last point touched."""
+
+    PAD = 7
+    HIT = 9
+
+    def __init__(self, parent, on_change: Callable[[Optional[tuple], bool], None], height: int = 190):
+        super().__init__(parent, height=px(height), bg=T.GRID_BG, highlightthickness=1,
+                         highlightbackground=T.GRID_BG, highlightcolor=T.ACC_DIM, bd=0, takefocus=1, cursor="tcross")
+        self.on_change = on_change
+        self.points: list = [(0.0, 0.0), (1.0, 1.0)]
+        self.lum: Optional[np.ndarray] = None
+        self.active: Optional[int] = None
+        self._dragging = False
+        self.bind("<Configure>", lambda e: self.redraw())
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Double-Button-1>", self._remove)
+        self.bind("<Button-3>", self._remove)
+        for key, dx, dy in (("Up", 0, 1), ("Down", 0, -1), ("Left", -1, 0), ("Right", 1, 0)):
+            self.bind(f"<{key}>", lambda e, dx=dx, dy=dy: self._nudge(dx, dy))
+            self.bind(f"<KeyRelease-{key}>", lambda e: self._emit(True))
+
+    # ---- data
+    def set(self, points: Optional[tuple]) -> None:
+        if self._dragging:
+            return
+        self.points = [tuple(p) for p in points] if points else [(0.0, 0.0), (1.0, 1.0)]
+        if self.active is not None and self.active >= len(self.points):
+            self.active = None
+        self.redraw()
+
+    def set_histogram(self, lum: Optional[np.ndarray]) -> None:
+        self.lum = lum
+        self.redraw()
+
+    def _emit(self, final: bool) -> None:
+        pts = tuple(self.points)
+        straight = all(abs(x - y) < 1e-4 for x, y in pts)
+        self.on_change(None if straight else pts, final)
+
+    # ---- geometry
+    def _box(self):
+        W, H = self.winfo_width(), self.winfo_height()
+        p = px(self.PAD)
+        return p, p, max(p + 1, W - p), max(p + 1, H - p)
+
+    def _to_xy(self, x: float, y: float):
+        x0, y0, x1, y1 = self._box()
+        return x0 + x * (x1 - x0), y1 - y * (y1 - y0)
+
+    def _from_xy(self, cx: float, cy: float):
+        x0, y0, x1, y1 = self._box()
+        return (min(1.0, max(0.0, (cx - x0) / (x1 - x0))), min(1.0, max(0.0, (y1 - cy) / (y1 - y0))))
+
+    def _hit(self, cx: float, cy: float) -> Optional[int]:
+        best, bd = None, px(self.HIT) ** 2
+        for i, (x, y) in enumerate(self.points):
+            X, Y = self._to_xy(x, y)
+            d = (X - cx) ** 2 + (Y - cy) ** 2
+            if d <= bd:
+                best, bd = i, d
+        return best
+
+    def _value_at(self, x: float) -> float:
+        from ..core.develop import clean_curve, curve_lut
+
+        c = clean_curve(self.points)
+        if c is None:
+            return x
+        lut = curve_lut(c)
+        return float(lut[int(round(x * (len(lut) - 1)))])
+
+    # ---- mouse and keys
+    def _press(self, e) -> None:
+        from ..core.develop import CURVE_MAX_POINTS
+
+        self.focus_set()
+        i = self._hit(e.x, e.y)
+        if i is None:
+            x, _ = self._from_xy(e.x, e.y)
+            if len(self.points) >= CURVE_MAX_POINTS or any(abs(x - p0) < 0.02 for p0, _ in self.points):
+                return
+            self.points.append((x, self._value_at(x)))
+            self.points.sort()
+            i = next(k for k, p in enumerate(self.points) if p[0] == x)
+        self.active = i
+        self._dragging = True
+        self.redraw()
+
+    def _move_point(self, i: int, x: float, y: float) -> None:
+        last = len(self.points) - 1
+        if i in (0, last):
+            x = self.points[i][0]  # the ends stay at the left and right edges
+        else:
+            x = min(self.points[i + 1][0] - 0.01, max(self.points[i - 1][0] + 0.01, x))
+        self.points[i] = (x, min(1.0, max(0.0, y)))
+
+    def _drag(self, e) -> None:
+        if self.active is None or not self._dragging:
+            return
+        x, y = self._from_xy(e.x, e.y)
+        self._move_point(self.active, x, y)
+        self.redraw()
+        self._emit(False)
+
+    def _release(self, e) -> None:
+        if self._dragging:
+            self._dragging = False
+            self._emit(True)
+
+    def _remove(self, e) -> str:
+        i = self._hit(e.x, e.y)
+        if i is not None and 0 < i < len(self.points) - 1:
+            del self.points[i]
+            self.active = None
+            self._dragging = False
+            self.redraw()
+            self._emit(True)
+        return "break"
+
+    def _nudge(self, dx: int, dy: int) -> str:
+        if self.active is None:
+            return "break"
+        x, y = self.points[self.active]
+        self._move_point(self.active, x + dx * 0.005, y + dy * 0.005)
+        self.redraw()
+        self._emit(False)
+        return "break"
+
+    # ---- drawing
+    def redraw(self) -> None:
+        from ..core.develop import clean_curve, curve_lut
+
+        self.delete("all")
+        W = self.winfo_width()
+        if W < 20:
+            return
+        x0, y0, x1, y1 = self._box()
+        if self.lum is not None and self.lum.max() > 0:
+            h = np.sqrt(self.lum / self.lum.max())
+            n = len(h)
+            pts = [x0, y1]
+            for k in range(n):
+                pts += [x0 + (x1 - x0) * (k + 0.5) / n, y1 - h[k] * (y1 - y0) * 0.9]
+            pts += [x1, y1]
+            self.create_polygon(*pts, fill="#202228", outline="")
+        for k in (1, 2, 3):
+            gx, gy = x0 + (x1 - x0) * k / 4, y0 + (y1 - y0) * k / 4
+            self.create_line(gx, y0, gx, y1, fill="#24262c")
+            self.create_line(x0, gy, x1, gy, fill="#24262c")
+        self.create_rectangle(x0, y0, x1, y1, outline="#2a2c33")
+        self.create_line(x0, y1, x1, y0, fill="#33353d", dash=(2, 3))
+        c = clean_curve(self.points)
+        if c is None:
+            line = [x0, y1, x1, y0]
+        else:
+            lut = curve_lut(c)
+            n = 96
+            line = []
+            for k in range(n + 1):
+                t = k / n
+                X, Y = self._to_xy(t, float(lut[int(round(t * (len(lut) - 1)))]))
+                line += [X, Y]
+        self.create_line(*line, fill=T.TEXT, width=max(1, px(1.5)), smooth=False)
+        r = px(4)
+        for i, (x, y) in enumerate(self.points):
+            X, Y = self._to_xy(x, y)
+            on = i == self.active
+            self.create_oval(X - r, Y - r, X + r, Y + r, fill=T.ACC if on else T.GRID_BG,
+                             outline=T.ACC if on else T.TEXT, width=max(1, px(1.5)))

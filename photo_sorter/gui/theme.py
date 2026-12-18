@@ -137,10 +137,11 @@ def setup(root: tk.Tk) -> None:
     s.map("TButton", background=[("disabled", SURF), ("pressed", LINE), ("active", "#353842")],
           foreground=[("disabled", FAINT)])
     s.configure("Accent.TButton", background=ACC, foreground=ACC_TEXT, font=_fonts["bold"])
-    s.map("Accent.TButton", background=[("disabled", ACC_DIM), ("pressed", "#c98a2e"), ("active", "#f0b356")],
-          foreground=[("disabled", "#3a3020")])
+    s.map("Accent.TButton", background=[("disabled", SURF2), ("pressed", "#c98a2e"), ("active", "#f0b356")],
+          foreground=[("disabled", FAINT)])
     s.configure("Danger.TButton", background="#3a2023", foreground="#ffb4ae")
-    s.map("Danger.TButton", background=[("active", "#4b2629"), ("pressed", "#5a2c30")])
+    s.map("Danger.TButton", background=[("disabled", SURF), ("active", "#4b2629"), ("pressed", "#5a2c30")],
+          foreground=[("disabled", FAINT)])
     s.configure("Ghost.TButton", background=BG, foreground=MUTE, padding=(px(8), px(4)))
     s.map("Ghost.TButton", background=[("active", SURF)], foreground=[("active", TEXT)])
     s.configure("PanelGhost.TButton", background=PANEL, foreground=MUTE, padding=(px(8), px(4)))

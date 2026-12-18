@@ -3,6 +3,7 @@ command palette ranking, and GUI smoke tests for the palette, keywords dialog an
 
 from datetime import datetime
 
+import numpy as np
 import pytest
 
 from photo_sorter.core.file_operations import clean_keywords, read_xmp, read_xmp_info, write_xmp
@@ -218,6 +219,26 @@ def test_gui_keywords_dialog_saves_and_undoes(gui_app):
     assert first.keywords == [] and first.caption == ""
 
 
+def test_gui_tone_curve(gui_app):
+    app, pump, folder, truth = gui_app
+    cull = app.views["cull"]
+    first = cull.visible[0]
+    app.open_editor(first)
+    ed = app.views["edit"]
+    pump(200, lambda: ed.rgb is not None)
+    ed.curve.points = [(0.0, 0.0), (0.5, 0.65), (1.0, 1.0)]
+    ed.curve._emit(False)
+    assert first.edit is None  # dragging doesn't save yet
+    ed.curve._emit(True)
+    assert first.edit["curve"] == [[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]]
+    pump(100, lambda: ed.curve.lum is not None)
+    ed.undo()
+    assert ed.curve.points == [(0.0, 0.0), (1.0, 1.0)] and not first.edited
+    ed.redo()
+    ed.reset_keys(["curve"], "Tone curve")
+    assert first.edit is None
+
+
 def test_gui_bring_in_new_files(gui_app):
     app, pump, folder, truth = gui_app
     app.switch_view("cull")
@@ -238,3 +259,51 @@ def test_gui_bring_in_new_files(gui_app):
     assert len(app.lib.photos) == len(truth) + 2
     app.toggle_watch(False)
     assert not app.watcher.active and app.settings["watch_folder"] is False
+
+
+# ---------------------------------------------------------------- tone curve
+
+def test_curve_points_are_cleaned():
+    from photo_sorter.core import develop as dv
+
+    assert dv.clean_curve(None) is None
+    assert dv.clean_curve([(0, 0), (1, 1)]) is None  # straight line = no curve
+    assert dv.clean_curve([(0.5, 0.6)]) == ((0.0, 0.0), (0.5, 0.6), (1.0, 1.0))  # ends added
+    c = dv.clean_curve([(0.7, 2.0), (0.3, -1), (0.305, 0.5), (0, 0.1), (1, 0.9)])
+    assert c == ((0.0, 0.1), (0.3, 0.0), (0.7, 1.0), (1.0, 0.9))  # sorted, clamped, near-duplicate dropped
+    many = [(i / 20, i / 20 + 0.01) for i in range(21)]
+    assert len(dv.clean_curve(many)) == dv.CURVE_MAX_POINTS
+    with pytest.raises(ValueError):
+        dv.clean_curve([(float("nan"), 0.5)])
+    s = dv.EditSettings.from_json({"curve": [[0.25, 0.35], [0.75, 0.8]], "exposure": 0.2})
+    assert s.curve == ((0.0, 0.0), (0.25, 0.35), (0.75, 0.8), (1.0, 1.0))
+    assert dv.EditSettings.from_json(s.to_json()).curve == s.curve
+    assert dv.EditSettings.from_json({"curve": "nonsense"}).curve is None
+    assert "Tone curve" in s.describe()
+
+
+def test_curve_lut_passes_through_points_without_overshoot():
+    from photo_sorter.core import develop as dv
+
+    c = ((0.0, 0.0), (0.25, 0.35), (0.5, 0.5), (0.75, 0.8), (1.0, 1.0))
+    lut = dv.curve_lut(c)
+    n = len(lut) - 1
+    for x, y in c:
+        assert lut[int(round(x * n))] == pytest.approx(y, abs=0.003)
+    assert np.all(np.diff(lut) >= -1e-6)  # rising points give a rising curve
+    fade = dv.curve_lut(((0.0, 0.1), (1.0, 0.9)))
+    assert fade[0] == pytest.approx(0.1) and fade[-1] == pytest.approx(0.9)
+
+
+def test_develop_applies_the_curve_and_looks_reset_it():
+    from photo_sorter.core import develop as dv
+    from photo_sorter.core import looks
+
+    grey = np.full((40, 60, 3), 128, np.uint8)
+    src = dv.Source(grey, False, 60)
+    lift = dv.EditSettings.from_json({"curve": [[0.5, 0.7]]})
+    out = dv.develop(src, lift)
+    assert out.mean() > 160  # mid-grey lifted
+    inverse = dv.EditSettings.from_json({"curve": [[0, 1], [1, 0]]})
+    assert dv.develop(src, inverse).mean() < 135
+    assert "curve" not in looks.apply_look(lift.to_json(), looks.BUILTIN_LOOKS["Vivid"])

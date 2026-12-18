@@ -19,6 +19,7 @@ Pure engine: numpy + OpenCV, no UI code.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -166,6 +167,7 @@ class EditSettings:
     flip: bool = False  # mirror left-right
     straighten: float = 0.0  # degrees, positive = clockwise
     crop: Optional[Tuple[float, float, float, float]] = None  # x0, y0, x1, y1 (0-1, after rotate/straighten)
+    curve: Optional[Tuple[Tuple[float, float], ...]] = None  # tone curve points (input, output), 0-1, ends included
     aspect: str = "Original"  # crop aspect the crop tool keeps (UI only)
 
     # ---- serialisation
@@ -179,6 +181,8 @@ class EditSettings:
                 continue
             if f.name == "crop":
                 v = [round(float(c), 5) for c in v]
+            elif f.name == "curve":
+                v = [[round(float(x), 4), round(float(y), 4)] for x, y in v]
             elif isinstance(v, float):
                 v = round(v, 4)
             out[f.name] = v
@@ -195,6 +199,8 @@ class EditSettings:
                     v = None if v is None else tuple(float(c) for c in v)[:4]
                     if v is not None and (len(v) != 4 or not (v[2] > v[0] and v[3] > v[1])):
                         v = None
+                elif k == "curve":
+                    v = clean_curve(v)
                 elif k == "bw" or k == "flip":
                     v = bool(v)
                 elif k == "rotate":
@@ -242,6 +248,8 @@ class EditSettings:
             parts.append("Colour mixer")
         if self.grade_shadow_sat or self.grade_highlight_sat:
             parts.append("Colour grading")
+        if self.curve:
+            parts.append("Tone curve")
         if self.bw:
             parts.append("B&W")
         if self.crop:
@@ -249,6 +257,82 @@ class EditSettings:
         if self.rotate or self.flip:
             parts.append("Rotated" if self.rotate else "Flipped")
         return " · ".join(parts)
+
+
+# ---------------------------------------------------------------- tone curve
+
+CURVE_MAX_POINTS = 12
+CURVE_LUT_SIZE = 1024
+
+
+def clean_curve(points) -> Optional[Tuple[Tuple[float, float], ...]]:
+    """Validated tone-curve points: sorted by input, clamped to 0-1, ends at x=0 and x=1, at most
+    ``CURVE_MAX_POINTS``; None for a missing, broken or straight (identity) curve."""
+    if not points:
+        return None
+    pts = []
+    for pt in points:
+        x, y = float(pt[0]), float(pt[1])
+        if not (np.isfinite(x) and np.isfinite(y)):
+            raise ValueError("curve point is not a number")
+        pts.append((min(1.0, max(0.0, x)), min(1.0, max(0.0, y))))
+    pts.sort()
+    out: List[Tuple[float, float]] = []
+    for x, y in pts:  # two points can't share an input value
+        if out and x - out[-1][0] < 0.01:
+            continue
+        out.append((x, y))
+    if out[0][0] > 0.0:
+        out.insert(0, (0.0, 0.0))
+    if out[-1][0] < 1.0:
+        out.append((1.0, 1.0))
+    if len(out) > CURVE_MAX_POINTS:
+        out = out[:CURVE_MAX_POINTS - 1] + [out[-1]]
+    if all(abs(x - y) < 1e-4 for x, y in out):
+        return None
+    return tuple(out)
+
+
+def _pchip_slopes(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Fritsch-Carlson slopes: a smooth curve through every point that never overshoots between them."""
+    h = np.diff(x)
+    d = np.diff(y) / h
+    m = np.zeros_like(y)
+    if len(x) == 2:
+        return np.full_like(y, d[0])
+    for i in range(1, len(x) - 1):
+        if d[i - 1] * d[i] <= 0:
+            m[i] = 0.0
+        else:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    m[0] = d[0]
+    m[-1] = d[-1]
+    return m
+
+
+@functools.lru_cache(maxsize=16)
+def curve_lut(points: Tuple[Tuple[float, float], ...], n: int = CURVE_LUT_SIZE) -> np.ndarray:
+    """The curve sampled at ``n`` evenly spaced inputs (float32, 0-1)."""
+    x = np.array([p[0] for p in points], np.float64)
+    y = np.array([p[1] for p in points], np.float64)
+    m = _pchip_slopes(x, y)
+    t = np.linspace(0.0, 1.0, n)
+    i = np.clip(np.searchsorted(x, t, side="right") - 1, 0, len(x) - 2)
+    h = x[i + 1] - x[i]
+    u = (t - x[i]) / h
+    h00, h10 = (1 + 2 * u) * (1 - u) ** 2, u * (1 - u) ** 2
+    h01, h11 = u * u * (3 - 2 * u), u * u * (u - 1)
+    out = h00 * y[i] + h10 * h * m[i] + h01 * y[i + 1] + h11 * h * m[i + 1]
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
+
+
+def _apply_curve(p: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    """Apply a sampled curve to every channel of ``p`` (values 0-1), interpolating between samples."""
+    f = p * (len(lut) - 1)
+    i = np.minimum(f.astype(np.int32), len(lut) - 2)
+    frac = f - i
+    return lut[i] * (1.0 - frac) + lut[i + 1] * frac
 
 
 def settings_hash(d: Optional[dict]) -> str:
@@ -700,6 +784,9 @@ def _process_strip(lin: np.ndarray, s: EditSettings, is_raw: bool, guides: _Guid
             p = L + chroma * factor
     if s.grade_shadow_sat or s.grade_highlight_sat:
         p = _color_grade(p, s)
+    if s.curve:
+        np.clip(p, 0.0, 1.0, out=p)
+        p = _apply_curve(p, curve_lut(s.curve))
 
     # --- vignette (relative to the whole cropped frame)
     if s.vignette:

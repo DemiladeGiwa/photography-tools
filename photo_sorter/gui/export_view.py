@@ -89,12 +89,14 @@ class ExportView(tk.Frame):
         e = ttk.Entry(r, textvariable=self.ren_var)
         e.pack(side="left", fill="x", expand=True)
         T.tip(e, "Optional, e.g. Smith_Wedding_{seq:3}. Leave empty to keep names.")
-        ttk.Button(b, text="Export", style="Accent.TButton", command=self.export).pack(anchor="w", pady=(px(12), 0))
+        self.export_btn = ttk.Button(b, text="Export", style="Accent.TButton", command=self.export)
+        self.export_btn.pack(anchor="w", pady=(px(12), 0))
 
         # --- xmp
         c = T.Card(grid, "Send ratings to Lightroom / Capture One / Bridge",
                    "Writes an .xmp sidecar next to each decided photo (IMG_0001.xmp - the name Lightroom looks "
-                   "for). Existing edits in sidecars are kept. Rejects get Lightroom's 'rejected' rating.")
+                   "for) with its rating, label, keywords and caption. Existing edits in sidecars are kept. "
+                   "Rejects get Lightroom's 'rejected' rating.")
         c.grid(row=0, column=1, sticky="nsew", pady=(0, px(12)))
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x")
@@ -115,9 +117,11 @@ class ExportView(tk.Frame):
         self.rej_count.pack(fill="x", pady=(0, px(6)))
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x")
-        ttk.Button(r, text="Move to _Rejected folder", command=lambda: self.rejects("folder")).pack(side="left")
-        ttk.Button(r, text="Send to Recycle Bin", style="Danger.TButton",
-                   command=lambda: self.rejects("trash")).pack(side="left", padx=px(8))
+        self.rej_btns = (ttk.Button(r, text="Move to _Rejected folder", command=lambda: self.rejects("folder")),
+                         ttk.Button(r, text="Send to Recycle Bin", style="Danger.TButton",
+                                    command=lambda: self.rejects("trash")))
+        self.rej_btns[0].pack(side="left")
+        self.rej_btns[1].pack(side="left", padx=px(8))
 
         # --- already exported
         c = T.Card(grid, "Delete originals you've already exported",
@@ -297,6 +301,9 @@ class ExportView(tk.Frame):
         nrej = sum(1 for p in lib.photos if p.flag == FLAG_REJECT)
         self.rej_count.configure(text=f"{nrej} rejected photo{'s' if nrej != 1 else ''}" if nrej else "No rejects yet",
                                  fg=T.REJECT if nrej else T.MUTE)
+        self.export_btn.state(["!disabled"] if n else ["disabled"])
+        for b in self.rej_btns:
+            b.state(["!disabled"] if nrej else ["disabled"])
 
     def pick_dest(self) -> None:
         d = filedialog.askdirectory(title="Export to…", parent=self)

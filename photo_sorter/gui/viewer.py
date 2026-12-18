@@ -345,9 +345,9 @@ class ImagePane(tk.Canvas):
             return
         parts = []
         if p.flag == FLAG_PICK:
-            self._badge(px(14), px(14), "✓ PICK", fg="#0b1f12", bg=T.PICK)
+            self._badge(px(14), px(14), "✓ Pick", fg="#0b1f12", bg=T.PICK)
         elif p.flag == FLAG_REJECT:
-            self._badge(px(14), px(14), "✕ REJECT", fg="#ffffff", bg=T.REJECT)
+            self._badge(px(14), px(14), "✕ Reject", fg="#ffffff", bg=T.REJECT)
         if p.rating:
             parts.append("★" * p.rating)
         if p.quality:
@@ -645,7 +645,7 @@ class CompareView(tk.Frame):
         best_q = max((p.quality_score for p in self.photos), default=0)
         for i, (pane, cap, p) in enumerate(zip(self.panes, self.captions, self.photos)):
             pane.active = (i == self.active)
-            flag = {"pick": "  ✓ PICK", "reject": "  ✕ REJECT"}.get(p.flag or "", "")
+            flag = {"pick": "  ✓ Pick", "reject": "  ✕ Reject"}.get(p.flag or "", "")
             crown = "  ★ highest quality" if p.quality and p.quality_score == best_q and len(self.photos) > 1 else ""
             q = f"   Q {p.quality_score:.0f} · S {p.sharpness_score:.0f} · E {p.exposure_score:.0f}" if p.quality else ""
             cap.configure(text=f"{p.name}{q}{flag}{crown}", bg=T.ACC_DIM if i == self.active else T.PANEL)

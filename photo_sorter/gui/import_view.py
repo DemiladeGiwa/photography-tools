@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Optional
 
 from ..core import importer, organizer
+from . import icons
 from . import theme as T
 from .theme import px
 
@@ -44,7 +45,9 @@ class ImportView(tk.Frame):
         self.source_cb = ttk.Combobox(r, textvariable=self.source_var)
         self.source_cb.pack(side="left", fill="x", expand=True)
         ttk.Button(r, text="…", width=3, command=self.pick_source).pack(side="left", padx=(px(4), 0))
-        ttk.Button(r, text="⟳", width=3, command=self.detect).pack(side="left", padx=(px(4), 0))
+        b = ttk.Button(r, image=icons.get(self, "refresh", px(16), T.TEXT), command=self.detect)
+        b.pack(side="left", padx=(px(4), 0))
+        T.tip(b, "Look for memory cards again")
         self.source_hint = tk.Label(c.body, text="", bg=T.SURF, fg=T.MUTE, font=T.font("small"), anchor="w")
         self.source_hint.pack(fill="x", pady=(px(4), 0))
 
@@ -93,6 +96,10 @@ class ImportView(tk.Frame):
         self.tree.heading("n", text="Photos")
         self.tree.column("n", width=px(80), anchor="e", stretch=False)
         self.tree.pack(fill="both", expand=True)
+        self.tree_empty = tk.Label(self.tree, text="Choose a card or folder and press Check card to see what\n"
+                                                   "will be copied, and where.", bg=T.SURF, fg=T.MUTE,
+                                   font=T.font("small"), justify="center")
+        self.tree_empty.place(relx=0.5, rely=0.4, anchor="center")
         self.plan: Optional[importer.ImportPlan] = None
 
     def _stat(self, parent, label, color):
@@ -115,7 +122,7 @@ class ImportView(tk.Frame):
         if cards:
             self.source_hint.configure(text=f"Found {len(cards)} card{'s' if len(cards) > 1 else ''}.", fg=T.PICK)
         else:
-            self.source_hint.configure(text="No memory card found - plug one in and press ⟳, or choose a folder.",
+            self.source_hint.configure(text="No memory card found - plug one in and press refresh, or choose a folder.",
                                        fg=T.MUTE)
 
     def pick_source(self) -> None:
@@ -173,6 +180,11 @@ class ImportView(tk.Frame):
                 parent = nodes[acc]
             self.tree.insert(parent, "end", text=parts[-1] if parts else str(plan.dest_root), values=(n,))
         self.import_btn.configure(state="normal" if plan.to_copy else "disabled")
+        if plan.to_copy:
+            self.tree_empty.place_forget()
+        else:
+            self.tree_empty.configure(text="Nothing new to copy." if plan.units else "No photos found there.")
+            self.tree_empty.place(relx=0.5, rely=0.4, anchor="center")
         if not plan.units:
             self.app.toast("No photos found there.", "info")
         elif not plan.to_copy:

@@ -136,11 +136,14 @@ def _history(p: _Pen) -> None:
 
 
 def _settings(p: _Pen) -> None:
+    pts = []
+    teeth = 8
+    for i in range(teeth * 4):
+        a = math.radians(i * 360 / (teeth * 4) - 90 + 360 / (teeth * 8))
+        r = 9.2 if (i % 4) in (1, 2) else 7.0
+        pts.append((12 + r * math.cos(a), 12 + r * math.sin(a)))
+    p.line(*pts, pts[0])
     p.circle(12, 12, 3)
-    for i in range(8):
-        a = math.radians(i * 45 + 22.5)
-        p.line((12 + 6.2 * math.cos(a), 12 + 6.2 * math.sin(a)), (12 + 8.6 * math.cos(a), 12 + 8.6 * math.sin(a)))
-    p.circle(12, 12, 6.4)
 
 
 def _help(p: _Pen) -> None:
@@ -191,11 +194,62 @@ def _eye(p: _Pen) -> None:
     p.circle(12, 12, 2.8)
 
 
+def _rotate(p: _Pen, left: bool) -> None:
+    if left:
+        p.arc(12, 13, 7, 200, 470)
+        p.line((5.5, 5.5), (5.4, 10.6), (10.4, 10.3))
+    else:
+        p.arc(12, 13, 7, 70, 340)
+        p.line((18.5, 5.5), (18.6, 10.6), (13.6, 10.3))
+
+
+def _flip(p: _Pen) -> None:
+    p.line((12, 3.5), (12, 20.5))
+    p.line((9, 7), (3.5, 18), (9, 18), (9, 7))
+    p.polygon([(15, 7), (20.5, 18), (15, 18)])
+
+
+def _swap(p: _Pen) -> None:
+    p.rect(4, 7, 14, 20, r=1.5)
+    p.line((14, 4), (18.5, 4), (20, 5.5), (20, 10))
+    p.line((17.5, 8), (20, 10.5), (22.5, 8))
+
+
+def _refresh(p: _Pen) -> None:
+    p.arc(12, 12, 7.5, -40, 250)
+    p.line((18.2, 3.6), (17.75, 7.18), (14.2, 6.7))
+
+
+def _crop(p: _Pen) -> None:
+    p.line((7, 2.5), (7, 17), (21.5, 17))
+    p.line((2.5, 7), (17, 7), (17, 21.5))
+
+
+def _compare(p: _Pen) -> None:
+    p.circle(12, 12, 8.5)
+    p.d.pieslice((3.5 * p.k, 3.5 * p.k, 20.5 * p.k, 20.5 * p.k), 90, 270, fill=p.color)
+
+
+def _logo(p: _Pen) -> None:
+    """Aperture: six blades around an open centre."""
+    p.circle(12, 12, 9.5)
+    for i in range(6):
+        a = math.radians(i * 60 + 15)
+        b = math.radians(i * 60 + 15 + 100)
+        p.line((12 + 3.6 * math.cos(a), 12 + 3.6 * math.sin(a)), (12 + 9.3 * math.cos(b), 12 + 9.3 * math.sin(b)))
+
+
+def _sparkle(p: _Pen) -> None:
+    p.polygon([(12, 3), (14, 10), (21, 12), (14, 14), (12, 21), (10, 14), (3, 12), (10, 10)])
+
+
 _SHAPES: Dict[str, Callable[[_Pen], None]] = {
     "import": _import, "cull": _cull, "edit": _edit, "groups": _groups, "auto": _auto,
     "insights": _insights, "organize": _organize, "export": _export, "history": _history,
     "settings": _settings, "help": _help, "search": _search, "check": _check, "cross": _cross,
     "star": _star, "folder": _folder_open, "command": _command, "eye": _eye,
+    "rotate-left": lambda p: _rotate(p, True), "rotate-right": lambda p: _rotate(p, False), "flip": _flip,
+    "swap": _swap, "refresh": _refresh, "crop": _crop, "compare": _compare, "logo": _logo, "sparkle": _sparkle,
 }
 NAMES = tuple(_SHAPES)
 
