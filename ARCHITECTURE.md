@@ -120,7 +120,7 @@ Ordered roughly by value:
 
 1. ~~No Windows CI~~ (4.6: `.github/workflows/ci.yml` builds the installer on every push).
 2. **Not code-signed.** SmartScreen warning for every new user.
-3. ~~`gui/app.py` too big~~ (4.6: task runner, decisions and batch edits moved to mixins; ~740 lines).
+3. ~~`gui/app.py` too big~~ (4.6: task runner, decisions and batch edits moved to mixins; 1,085 to 744 lines).
 4. ~~Save as JPG options~~ (done in 4.4).
 5. **Updates are checked, not installed.** 4.4 checks GitHub and links to the installer; a silent download + run of the Setup.exe could follow.
 5b. **Editing:** no local brushes/gradients, no per-channel (R/G/B) tone curves, no camera profiles (RAW uses one neutral rendering for every camera). Edits are not written to XMP for Lightroom (its sliders don't map 1:1).
