@@ -355,7 +355,7 @@ class ImagePane(tk.Canvas):
         if p.is_best:
             parts.append("Best of group")
         if parts:
-            self._badge(px(14), H - px(12), "   ".join(parts), anchor="sw")
+            self._badge(px(14), H - px(12), "  ·  ".join(parts), anchor="sw")
 
     # ------------------------------------------------------------ interaction
     def _press(self, e) -> None:

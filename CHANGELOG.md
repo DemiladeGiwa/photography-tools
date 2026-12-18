@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.6.0
+- **Command palette (Ctrl+K).** Every action, screen and setting in one searchable list. Type a few letters and press Enter; recent commands come first.
+- **Keywords and captions (Ctrl+T)** for one photo or a whole selection, with suggestions from keywords you already use. Search finds them, they're written to XMP sidecars for Lightroom (`dc:subject`, `dc:description`), and keywords already in a sidecar are read in when you open a folder.
+- **Watch for new photos** (top bar): new files in the folder are added and analysed while you work, for tethered shooting or a card that's still copying.
+- **Tone curve** in Edit, with a histogram behind it. Smooth and monotone, saved with your edits and looks, and undoable.
+- **Interface:** drawn icons instead of emoji and symbols, sentence-case labels, disabled buttons that look disabled, empty states on Import, readable chart colours on Insights.
+- **Faster analysis:** the exposure check reads its percentiles from the histogram it already has, which halves its time. 300 photos analyse in about 16 s on 4 cores (was 17 s); reopening is instant as before.
+- **Fixes:** Shutter speeds and apertures that some cameras store as fractions were shown wrong (e.g. "(1, 250)"). Score bars in the details panel were cut off at narrow widths. Messages appear at the bottom centre so they don't cover the panels. The loupe's info line had a stray gap.
+- **For developers:** `App` split into mixins (`tasks.py`, `decisions.py`, `edits.py`), ruff config in `pyproject.toml`, tests and Windows build on GitHub Actions.
+
 ## 4.5.0
 - **Faces and eye focus.** Every photo is checked for faces (OpenCV's YuNet detector, bundled - no internet needed), and the sharpness of the eyes is measured. Portraits are scored on their eyes: a shallow depth-of-field shot with sharp eyes counts as sharp, and one with a crisp background but soft eyes doesn't. Best of group prefers the frame with the sharpest eyes.
   - New filters: *Only with people* and *Focus missed the face*. A **SOFT FACE** badge in the grid, a *Faces* line in the details panel and an *Eye focus* sort.

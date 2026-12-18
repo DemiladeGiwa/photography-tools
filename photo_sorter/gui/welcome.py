@@ -59,7 +59,7 @@ class WelcomeView(tk.Frame):
         txt = tk.Frame(hero, bg=T.BG)
         txt.pack(side="left")
         tk.Label(txt, text="Photography Tools", bg=T.BG, fg=T.TEXT, font=T.font("big")).pack(anchor="w")
-        tk.Label(txt, text="Cull, edit, organise and deliver a shoot - fast.", bg=T.BG, fg=T.MUTE,
+        tk.Label(txt, text="Cull, edit, organise and deliver a whole shoot from one window.", bg=T.BG, fg=T.MUTE,
                  font=T.font("body")).pack(anchor="w")
 
         actions = tk.Frame(self.wrap, bg=T.BG)

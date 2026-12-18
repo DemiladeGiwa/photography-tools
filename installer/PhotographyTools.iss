@@ -2,7 +2,7 @@
 ; Run via:  python scripts\build_standalone.py   (or build.bat), which passes /DAppVersion.
 
 #ifndef AppVersion
-  #define AppVersion "4.5.0"
+  #define AppVersion "4.6.0"
 #endif
 
 [Setup]

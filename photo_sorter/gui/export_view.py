@@ -180,10 +180,10 @@ class ExportView(tk.Frame):
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x", pady=(px(10), 0))
         ttk.Button(r, text="Export JPEGs", style="Accent.TButton", command=self.export_web).pack(side="left")
-        ttk.Button(r, text="Save selected as JPG…", style="Small.TButton",
-                   command=lambda: self.app.save_selected_as_jpg(self.app.views["cull"].grid.selected_photos())
-                   ).pack(side="left", padx=px(8))
         ttk.Button(r, text="Preview", command=self.preview_web).pack(side="left", padx=px(8))
+        ttk.Button(r, text="Save selected as JPG…",
+                   command=lambda: self.app.save_selected_as_jpg(self.app.views["cull"].grid.selected_photos())
+                   ).pack(side="left")
         self.web_dest_hint = tk.Label(r, text="", bg=T.SURF, fg=T.FAINT, font=T.font("tiny"))
         self.web_dest_hint.pack(side="left")
 

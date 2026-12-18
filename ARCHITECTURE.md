@@ -1,4 +1,4 @@
-# Photography Tools: System Architecture (v4.5.0)
+# Photography Tools: System Architecture (v4.6.0)
 
 A Windows-first desktop app (Python 3.12 + Tkinter) for culling, grouping, organising and exporting photo shoots. One window, one analysis pass per photo, one shared model of decisions. This file is the map for anyone (human or Claude) improving it. Read `CLAUDE.md` first for the rules.
 
@@ -51,10 +51,15 @@ Hard rule: **core must never import gui.** GUI calls long work through `App.run_
 
 | Module | Responsibility |
 | --- | --- |
-| `app.py` | `App` (root window): nav, `views` dict {welcome, import, cull, groups, auto, insights, organize, export, history}, `switch_view` (falls back to welcome), clickable top-bar counts (`show_flag_filter`), decisions (`decide_flag/rating/label`, undo stack), `run_task(label, work(progress, stop), on_done, on_error)`, toasts, settings, `save_selected_as_jpg`, `_targets()` (current view's selection) |
+| `app.py` | `App` (root window, plus the mixins below): nav, `views` dict {welcome, import, cull, groups, auto, insights, organize, export, history}, `switch_view` (falls back to welcome), clickable top-bar counts (`show_flag_filter`), decisions (`decide_flag/rating/label`, undo stack), `run_task(label, work(progress, stop), on_done, on_error)`, toasts, settings, `save_selected_as_jpg`, `_targets()` (current view's selection) |
 | `cull_view.py` | Filters (incl. *Only edited*), grid/loupe/compare modes, context menu (incl. Edits › Auto tone / Copy / Paste / Remove), `show_similar` |
 | `edit_view.py` | Edit screen. `_Renderer` = one background thread (decode at `WORK_DIM` 1800 px, render latest request only; ~900 px proxy while dragging, full preview 260 ms after). Toolbar (before/after, crop, clipping, Save JPG), histogram, sliders, crop overlay + handles, filmstrip of the Cull grid order, undo/redo history per photo, copy/paste/sync (`PASTE_KEYS` = everything but geometry). 100% zoom: `set_zoom`/`_display_zoom` composite an enlarged stand-in from the screen render with the latest sharp render of the visible box (`_Renderer` zoom slot: loads and caches the full-resolution `Source` + rotated frame per photo, `develop(region=…)`, scaled by the zoom); navigator in the corner; full-res prefetch once zooming has been used. Each commit stores `photo.edit` via `Library.set_edit`; the final render becomes the grid thumbnail |
-| `widgets.py` | `EditSlider` (drag, Shift = fine, double-click reset, click value to type, gradient tracks for temp/tint), `Histogram` (RGB + luminance, clip corners), `IconButton` |
+| `widgets.py` | `EditSlider` (drag, Shift = fine, double-click reset, click value to type, gradient tracks for temp/tint), `Histogram` (RGB + luminance, clip corners), `IconButton` (optional drawn icon that recolours on hover), `CurveEditor` (tone curve: click adds a point, drag keeps x between neighbours, double/right-click removes, arrows nudge; `on_change(points, final)`; ignores `set()` while dragging) |
+| `icons.py` | Icons drawn with PIL at 4x and downsampled (`get(root, name, size, colour)`), cached per Tk root because Tk images belong to one interpreter. No emoji or font glyphs anywhere in the UI |
+| `palette.py` | Command palette (Ctrl+K): fuzzy match over commands built from the nav, current view and settings; `settings["palette_recent"]` ranks recent ones first |
+| `keywords.py` | Keywords and caption dialog (Ctrl+T) for the selection: chips for shared/partial keywords, suggestions from `Library.all_keywords`, one undo step |
+| `watch.py` | `FolderWatcher`: polls the folder every `POLL_MS` (listing on a worker thread, results collected by `after()` on the Tk thread), then `App.bring_in_new_files` → `Library.add_new_files` + analysis of just those files |
+| `tasks.py`, `decisions.py`, `edits.py` | Mixins split out of `App`: background tasks (`run_task`), flag/star/label/keyword decisions and undo, batch edit actions |
 | `dialogs.py` | Settings (incl. artist/copyright for EXIF), About, `ImportSelectionDialog` (client's list → picks/label/stars, prefilled from the clipboard) |
 | `jpg_dialog.py` | Save as JPG options (folder, size, quality, rename, apply edits, EXIF), remembered in `settings["jpg_opts"]` |
 | `keys.py` | `SHORTCUTS` (the `?` list) and `handle_key` (global key handler) |
@@ -102,23 +107,23 @@ Tk runs on the main thread only. `run_task` starts a worker thread and marshals 
 * `scripts/build_standalone.py` → PyInstaller onedir to `dist/PhotographyTools/`, `PhotographyTools-<ver>-win64.zip`, `PhotographyTools-<ver>-update.zip` (contains `Update-PhotographyTools.bat`, which robocopies over an existing folder), and `…-Setup.exe` if Inno Setup 6 is installed.
 * `installer/PhotographyTools.iss` → **`AppId` `{6C3E2B1A-4F5D-4C8E-9A61-2E7F0B9D4A10}` must never change**, so new installers upgrade the old install in place.
 * Version lives in `photo_sorter/__init__.py` and `pyproject.toml` (and the `.iss` default). Bump all, add a CHANGELOG entry and README mentions.
-* `ci/build-windows.yml` is the GitHub Actions workflow (copy to `.github/workflows/`).
+* `.github/workflows/ci.yml`: ruff + pytest under xvfb on Ubuntu, then pytest + PyInstaller + Inno Setup on Windows, uploaded as the `PhotographyTools-windows` artifact. A Release is only made for a pushed `v*` tag.
 * App is unsigned (SmartScreen warns on first run).
 
 ## 8b. Tests
 
-`photo_sorter/tests/` (97 tests, run `python -m pytest`; on Linux `xvfb-run -a python -m pytest -q`). `conftest.py` provides `make_scene`, `write_jpeg`, and the `shoot` fixture (3-frame burst with one blur, 2-frame burst, a single; returns `(folder, truth)`). GUI smoke tests are in `test_cli_and_gui.py` (incl. the Edit screen). `test_develop.py` covers the edit engine (identity with no edits, slider directions, geometry, strips = single pass, region render = same pixels of the whole render, colour mixer/grading/grain, looks, Level, faces scoring/auto-cull, proofing round trip, update download checks (`test_v45.py`, `test_updates.py`), auto tone/WB, persistence + JPG export).
+`photo_sorter/tests/` (114 tests, `ruff check photo_sorter` for lint, run `python -m pytest`; on Linux `xvfb-run -a python -m pytest -q`). `conftest.py` provides `make_scene`, `write_jpeg`, and the `shoot` fixture (3-frame burst with one blur, 2-frame burst, a single; returns `(folder, truth)`). GUI smoke tests are in `test_cli_and_gui.py` (incl. the Edit screen). `test_develop.py` covers the edit engine (identity with no edits, slider directions, geometry, strips = single pass, region render = same pixels of the whole render, colour mixer/grading/grain, looks, Level, faces scoring/auto-cull, proofing round trip, update download checks (`test_v45.py`, `test_updates.py`), auto tone/WB, persistence + JPG export). `test_v46.py` covers EXIF rationals, keywords/captions (XMP round trip, merge, filter), `add_new_files` and the watcher, the palette, and the tone curve (engine + editor + undo).
 
 ## 9. Known weak spots and improvement backlog
 
 Ordered roughly by value:
 
-1. **No Windows CI run yet.** The exe/installer has only been built by the user locally; the frozen build was verified on Linux. Wire up and verify `ci/build-windows.yml`.
+1. ~~No Windows CI~~ (4.6: `.github/workflows/ci.yml` builds the installer on every push).
 2. **Not code-signed.** SmartScreen warning for every new user.
-3. **`gui/app.py` (~865 lines) is still big.** `views.py` was split in 4.3 and keys moved to `keys.py`; the task runner and decision methods could move next.
+3. ~~`gui/app.py` too big~~ (4.6: task runner, decisions and batch edits moved to mixins; ~740 lines).
 4. ~~Save as JPG options~~ (done in 4.4).
 5. **Updates are checked, not installed.** 4.4 checks GitHub and links to the installer; a silent download + run of the Setup.exe could follow.
-5b. **Editing:** no local brushes/gradients, no tone curve/HSL panels, no camera profiles (RAW uses one neutral rendering for every camera). Edits are not written to XMP for Lightroom (its sliders don't map 1:1).
+5b. **Editing:** no local brushes/gradients, no per-channel (R/G/B) tone curves, no camera profiles (RAW uses one neutral rendering for every camera). Edits are not written to XMP for Lightroom (its sliders don't map 1:1).
 6. **Group quality** is good on bursts but untested on large, varied real shoots; consider a labelled regression set and threshold tuning.
 7. **Video, HEIC edge cases, very large (>20k) folders** are lightly tested.
 8. **Settings dialog** lacks export defaults, thumbnail cache location, and theme options.
@@ -133,7 +138,9 @@ Ordered roughly by value:
 * `render_folder` must drop `.` and `..` path parts.
 * Organising into subfolders made photos vanish from a non-recursive view; reload with `recursive=True`.
 * Files committed to the user's PC once silently did not land: always verify with md5.
-* Protected path: `.github/workflows` can't be written from the sandbox.
+* `clean_keywords` must skip non-strings (a `None` once became the keyword "None").
+* Never call Tk (`after`, widgets) from a worker thread, even to schedule: without a running mainloop it stalls. Hand results back through a list/queue polled from the Tk thread.
+* Defaults like `def f(ms=POLL_MS)` are bound at import; read module constants at call time so tests can shorten them.
 * PIL's progressive+optimize JPEG writer fails on very noisy frames ("Suspension not allowed here"); `_write_one` retries as baseline.
 * OpenCV 5's `HoughLinesP` returns (N, 4), OpenCV 4's (N, 1, 4): reshape(-1, 4). OpenCV 5 also ships no Haar cascades and no `CascadeClassifier`; YuNet (`FaceDetectorYN`) is used instead.
 * Hand-made closed-eye measures (dark-blob height, valley width, contrast) didn't separate open/closed eyes on ~130 labelled real faces; don't ship blink detection without a trained model.
