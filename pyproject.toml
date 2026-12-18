@@ -46,3 +46,12 @@ include = ["photo_sorter*"]
 
 [tool.pytest.ini_options]
 testpaths = ["photo_sorter/tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+# E501: a handful of long UI strings read better unbroken; E741: `l` for "label" in a few tight loops
+ignore = ["E501", "E741"]

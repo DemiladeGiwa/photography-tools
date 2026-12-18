@@ -7,11 +7,11 @@ from tkinter import ttk
 from typing import List, Optional
 
 from ..core.constants import COLOR_LABELS
-from ..core.library import SORT_KEYS, PhotoFilter, filter_and_sort, Photo
+from ..core.library import SORT_KEYS, Photo, PhotoFilter, filter_and_sort
 from . import theme as T
 from .inspector import Inspector
-from .thumbgrid import ThumbGrid
 from .theme import px
+from .thumbgrid import ThumbGrid
 from .viewer import CompareView, Loupe
 
 
@@ -75,7 +75,7 @@ class CullView(tk.Frame):
         e = ttk.Entry(panel, textvariable=self.search_var)
         e.pack(**pad)
         self.search_entry = e
-        T.tip(e, "Filter by file name, folder, camera or lens")
+        T.tip(e, "Filter by file name, folder, camera, lens, keyword or caption (Ctrl+F). Several words narrow it down.")
         self._search_job = None
 
         def on_search(*_a):

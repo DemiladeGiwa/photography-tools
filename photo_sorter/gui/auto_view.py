@@ -12,6 +12,7 @@ from . import theme as T
 from .common import header
 from .theme import px
 
+
 class AutoCullView(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, bg=T.BG)

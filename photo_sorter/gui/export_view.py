@@ -15,6 +15,7 @@ from . import theme as T
 from .common import header
 from .theme import px
 
+
 class ExportView(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, bg=T.BG)
@@ -288,13 +289,14 @@ class ExportView(tk.Frame):
         if getattr(self, "_g_title_for", None) != lib.root:
             self.g_title.set(lib.root.name)
             self._g_title_for = lib.root
-        self.sel_count.configure(text=f"{n} photo{'s' if n != 1 else ''}")
+        self.sel_count.configure(text=f"{n} photo{'s' if n != 1 else ''}", fg=T.ACC if n else T.MUTE)
         if not self.dest_var.get() or self._dest_auto:
             # Next to the shoot, not inside it (so exports don't show up as duplicates).
             self.dest_var.set(str(lib.root.parent / f"{lib.root.name} - Selected"))
             self._dest_auto = True
         nrej = sum(1 for p in lib.photos if p.flag == FLAG_REJECT)
-        self.rej_count.configure(text=f"{nrej} rejected photos" if nrej else "No rejects yet")
+        self.rej_count.configure(text=f"{nrej} rejected photo{'s' if nrej != 1 else ''}" if nrej else "No rejects yet",
+                                 fg=T.REJECT if nrej else T.MUTE)
 
     def pick_dest(self) -> None:
         d = filedialog.askdirectory(title="Export to…", parent=self)

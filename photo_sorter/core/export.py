@@ -12,10 +12,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
+from . import grouping
 from .file_operations import Journal, Transaction, write_xmp
 from .library import FLAG_PICK, FLAG_REJECT, Library, Photo
 from .organizer import TemplateContext, render, render_folder, sanitize_component
-from . import grouping
 
 SELECTIONS = {
     "picks": "Picks",
@@ -111,7 +111,7 @@ def _write_decision_xmp(p: Photo, f: Path) -> None:
     rating = -1 if p.flag == FLAG_REJECT else p.rating
     label = p.label or ("Green" if p.flag == FLAG_PICK and not p.rating else None)
     if f.suffix.lower() in RAW_EXTS or len(p.files) == 1:
-        write_xmp(f, rating, label)
+        write_xmp(f, rating, label, p.keywords or None, p.caption or None)
 
 
 def write_xmp_for(photos: Sequence[Photo], pick_label: Optional[str] = None,
@@ -120,7 +120,7 @@ def write_xmp_for(photos: Sequence[Photo], pick_label: Optional[str] = None,
                   should_stop: Callable[[], bool] = lambda: False) -> Tuple[int, List[str]]:
     """Write rating/label sidecars. Rejects become rating -1 (Lightroom's 'rejected')."""
     count, errors = 0, []
-    todo = [p for p in photos if not only_decided or p.rating or p.label or p.flag]
+    todo = [p for p in photos if not only_decided or p.rating or p.label or p.flag or p.keywords or p.caption]
     for i, p in enumerate(todo, start=1):
         if should_stop():
             break
@@ -129,7 +129,7 @@ def write_xmp_for(photos: Sequence[Photo], pick_label: Optional[str] = None,
         rating = -1 if p.flag == FLAG_REJECT else p.rating
         label = p.label or (pick_label if p.flag == FLAG_PICK else None)
         try:
-            write_xmp(p.master, rating, label)
+            write_xmp(p.master, rating, label, p.keywords or None, p.caption or None)
             count += 1
         except OSError as e:
             errors.append(f"{p.name}: {e}")

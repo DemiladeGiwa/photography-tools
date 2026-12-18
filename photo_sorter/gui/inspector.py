@@ -219,6 +219,19 @@ class Inspector(tk.Frame):
         compare_btn.pack(side="left", padx=px(4))
         self.group_btns = (view_btn, self.make_best_btn, compare_btn)
 
+        # --- keywords and caption
+        self.w_kw = _Section(inner, "Keywords")
+        self.kw_text = tk.Label(self.w_kw.body, text="", bg=T.PANEL, fg=T.TEXT, font=T.font("small"), anchor="nw",
+                                justify="left", wraplength=px(270), height=1)
+        self.kw_text.pack(fill="x")
+        self.caption_text = tk.Label(self.w_kw.body, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"),
+                                     anchor="nw", justify="left", wraplength=px(270), height=1)
+        self.caption_text.pack(fill="x", pady=(px(2), 0))
+        kb = ttk.Button(self.w_kw.body, text="Edit keywords and caption", style="Small.TButton",
+                        command=lambda: self.app.edit_keywords())
+        kb.pack(anchor="w", pady=(px(6), 0))
+        T.tip(kb, "Ctrl+T. Keywords are written to XMP sidecars (dc:subject) with your ratings.")
+
         # --- info
         self.w_info = _Section(inner, "Info")
         self.info_rows: Dict[str, _Row] = {k: _Row(self.w_info.body, k)
@@ -323,6 +336,7 @@ class Inspector(tk.Frame):
             "why": (self.w_why, {"fill": "x"}),
             "hist": (self.w_hist, {"fill": "x"}),
             "group": (self.w_group, {"fill": "x"}),
+            "keywords": (self.w_kw, {"fill": "x"}),
             "info": (self.w_info, {"fill": "x"}),
             "files": (self.w_files, {"fill": "x", "padx": px(14), "pady": (px(12), px(16))}),
             "summary": (self.w_summary, {"fill": "x"}),
@@ -402,9 +416,27 @@ class Inspector(tk.Frame):
             if str(b.cget("state")) != want:
                 b.configure(state=want)
 
-        parts += ["info", "files"]
+        parts += ["keywords", "info", "files"]
+        self._update_keywords([p])
         self._update_info(p)
         self._arrange(tuple(parts))
+
+    def _update_keywords(self, photos: List[Photo]) -> None:
+        common = [k for k in photos[0].keywords if all(k.lower() in (x.lower() for x in p.keywords) for p in photos[1:])]
+        some = {k.lower() for p in photos for k in p.keywords} - {k.lower() for k in common}
+        if common or some:
+            text = "  ·  ".join(common)
+            if some:
+                text += ("  ·  " if common else "") + f"+{len(some)} on some photos"
+            _grow_only(self.kw_text, text, "small", px(270))
+            _set(self.kw_text, fg=T.TEXT)
+        else:
+            _grow_only(self.kw_text, "No keywords", "small", px(270))
+            _set(self.kw_text, fg=T.FAINT)
+        captions = {p.caption for p in photos}
+        cap = captions.pop() if len(captions) == 1 else "Different captions"
+        _grow_only(self.caption_text, cap or "No caption", "small", px(270))
+        _set(self.caption_text, fg=T.MUTE if cap else T.FAINT)
 
     def _update_info(self, p: Photo) -> None:
         md = p.meta
@@ -498,4 +530,5 @@ class Inspector(tk.Frame):
             best = max(analysed, key=lambda p: p.quality_score)
             self.sum_rows["Avg quality"].set(f"{avg:.0f}")
             self.sum_rows["Highest"].set(f"{best.name} ({best.quality_score:.0f})")
-        self._arrange(("multi_head", "decide", "summary", "multi_btns"))
+        self._update_keywords(photos)
+        self._arrange(("multi_head", "decide", "summary", "keywords", "multi_btns"))

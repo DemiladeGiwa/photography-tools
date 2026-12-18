@@ -19,27 +19,32 @@ from typing import Callable, Dict, List, Optional
 
 from ..core import file_operations as fo
 from ..core.image_loader import HAS_RAWPY
-from ..core.library import FLAG_PICK, FLAG_REJECT, Library, Photo
-from . import keys
+from ..core.library import Library, Photo
+from . import icons, keys
 from . import theme as T
+from .decisions import DecisionsMixin
+from .edits import EditsMixin
 from .images import ImageService
+from .tasks import TaskRunnerMixin
 from .theme import px
+from .watch import FolderWatcher
 
-NAV = [
-    ("import", "⤓", "Import"),
-    ("cull", "▦", "Cull"),
-    ("edit", "◐", "Edit"),
-    ("groups", "❏", "Groups"),
-    ("auto", "✦", "Auto-Cull"),
-    ("insights", "◔", "Insights"),
-    ("organize", "⇄", "Organise"),
-    ("export", "⇪", "Export"),
-    ("history", "↺", "History"),
+NAV = [  # (key, icon, label) - icons are drawn by gui/icons.py
+    ("import", "import", "Import"),
+    ("cull", "cull", "Cull"),
+    ("edit", "edit", "Edit"),
+    ("groups", "groups", "Groups"),
+    ("auto", "auto", "Auto-cull"),
+    ("insights", "insights", "Insights"),
+    ("organize", "organize", "Organise"),
+    ("export", "export", "Export"),
+    ("history", "history", "History"),
 ]
+NAV_ICON = 22
 # Screens that need an open folder; without one the Welcome screen is shown instead.
 NEEDS_LIBRARY = {"cull", "edit", "groups", "auto", "insights", "organize", "export", "history"}
 
-class App(tk.Tk):
+class App(TaskRunnerMixin, DecisionsMixin, EditsMixin, tk.Tk):
     def __init__(self, folder: Optional[Path] = None, start_view: str = "cull"):
         T.enable_high_dpi()
         super().__init__()
@@ -68,6 +73,8 @@ class App(tk.Tk):
         self.lib: Optional[Library] = None
         self.images = ImageService(self)
         self.undo_stack: List[list] = []
+        self.watcher = FolderWatcher(self)
+        self._palette = None
         self._task_thread: Optional[threading.Thread] = None
         self._task_stop = False
         self._task_q: "queue.Queue[tuple]" = queue.Queue()
@@ -84,14 +91,14 @@ class App(tk.Tk):
         self.content = tk.Frame(body, bg=T.BG)
         self.content.pack(side="left", fill="both", expand=True)
 
+        from .auto_view import AutoCullView
         from .cull_view import CullView
         from .edit_view import EditView
-        from .import_view import ImportView
-        from .insights_view import InsightsView
-        from .auto_view import AutoCullView
         from .export_view import ExportView
         from .groups_view import GroupsView
         from .history_view import HistoryView
+        from .import_view import ImportView
+        from .insights_view import InsightsView
         from .organize_view import OrganizeView
         from .welcome import WelcomeView
 
@@ -143,6 +150,12 @@ class App(tk.Tk):
         cb = ttk.Checkbutton(bar, text="Include subfolders", variable=self.recursive_var, style="Panel.TCheckbutton",
                              command=lambda: self.set_recursive(self.recursive_var.get()))
         cb.pack(side="left", padx=px(6))
+        self.watch_var = tk.BooleanVar(value=bool(self.settings.get("watch_folder", False)))
+        wb = ttk.Checkbutton(bar, text="Watch for new photos", variable=self.watch_var, style="Panel.TCheckbutton",
+                             command=lambda: self.toggle_watch(self.watch_var.get()))
+        wb.pack(side="left", padx=px(6))
+        T.tip(wb, "Add photos that appear in this folder while it's open - for tethered shooting or a card "
+                  "being copied in another window. New photos are analysed as they arrive.")
 
         right = tk.Frame(bar, bg=T.PANEL)
         right.pack(side="right", padx=px(12))
@@ -177,7 +190,7 @@ class App(tk.Tk):
         self.task_label = tk.Label(self.task_frame, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"))
         self.task_label.pack(side="left", padx=px(10))
         if not HAS_RAWPY:
-            w = tk.Label(bar, text="⚠ RAW support off", bg=T.PANEL, fg=T.WARN, font=T.font("small"))
+            w = tk.Label(bar, text="RAW support off", bg=T.PANEL, fg=T.WARN, font=T.font("small"))
             w.pack(side="right")
             T.tip(w, "Install rawpy to read RAW files directly:  pip install rawpy\nRAW files with a matching JPEG "
                      "still work (the JPEG is used for previews).")
@@ -193,10 +206,11 @@ class App(tk.Tk):
         for key, icon, text in NAV:
             f = tk.Frame(side, bg=T.PANEL, cursor="hand2")
             f.pack(fill="x", pady=(px(2), 0))
-            i = tk.Label(f, text=icon, bg=T.PANEL, fg=T.MUTE, font=T.font("h1"))
-            i.pack(pady=(px(5), 0))
+            i = tk.Label(f, image=icons.get(self, icon, px(NAV_ICON), T.MUTE), bg=T.PANEL)
+            i.icon_name = icon
+            i.pack(pady=(px(7), px(2)))
             t = tk.Label(f, text=text, bg=T.PANEL, fg=T.MUTE, font=T.font("tiny"))
-            t.pack(pady=(0, px(5)))
+            t.pack(pady=(0, px(7)))
             for w in (f, i, t):
                 w.bind("<Button-1>", lambda e, k=key: self.switch_view(k))
                 w.bind("<Enter>", lambda e, k=key: self._nav_hover(k, True))
@@ -208,13 +222,15 @@ class App(tk.Tk):
         self._indicator_h = 0.0
         bottom = tk.Frame(side, bg=T.PANEL)
         bottom.pack(side="bottom", fill="x", pady=px(8))
-        for text, cmd, tiptext in (("⚙", self.show_settings, "Settings (Ctrl+,)"),
-                                   ("?", self.show_shortcuts, "Keyboard shortcuts (?)")):
-            b = tk.Label(bottom, text=text, bg=T.PANEL, fg=T.FAINT, font=T.font("h2"), cursor="hand2")
+        for name, cmd, tiptext in (("command", self.show_palette, "All commands (Ctrl+K)"),
+                                   ("settings", self.show_settings, "Settings (Ctrl+,)"),
+                                   ("help", self.show_shortcuts, "Keyboard shortcuts (?)")):
+            idle, hover = icons.get(self, name, px(18), T.FAINT), icons.get(self, name, px(18), T.TEXT)
+            b = tk.Label(bottom, image=idle, bg=T.PANEL, cursor="hand2")
             b.pack(side="left", expand=True)
             b.bind("<Button-1>", lambda e, c=cmd: c())
-            b.bind("<Enter>", lambda e, b=b: b.configure(fg=T.TEXT))
-            b.bind("<Leave>", lambda e, b=b: b.configure(fg=T.FAINT))
+            b.bind("<Enter>", lambda e, b=b, im=hover: b.configure(image=im))
+            b.bind("<Leave>", lambda e, b=b, im=idle: b.configure(image=im))
             T.tip(b, tiptext)
 
     def _nav_hover(self, key: str, on: bool) -> None:
@@ -262,7 +278,7 @@ class App(tk.Tk):
             bg = T.SURF if on else T.PANEL
             for w in (f, i, t):
                 w.configure(bg=bg)
-            i.configure(fg=T.ACC if on else T.MUTE)
+            i.configure(image=icons.get(self, i.icon_name, px(NAV_ICON), T.ACC if on else T.MUTE))
             t.configure(fg=T.TEXT if on else T.MUTE)
         self._move_indicator(key)
         v = self.views[shown]
@@ -351,6 +367,45 @@ class App(tk.Tk):
             self._shown_frame.on_show()
         self.refresh_counts()
         self._update_analyse_hint()
+        self.watcher.stop()
+        if self.watch_var.get():
+            self.watcher.start()
+
+    def toggle_watch(self, on: Optional[bool] = None) -> None:
+        """Turn watching the open folder for new photos on or off (remembered between sessions)."""
+        on = (not self.watcher.active) if on is None else bool(on)
+        self.watch_var.set(on)
+        self.settings["watch_folder"] = on
+        if on and self.lib is not None:
+            self.watcher.start()
+            self.toast("Watching this folder. New photos will appear as they arrive.", "info")
+        else:
+            self.watcher.stop()
+
+    def bring_in_new_files(self) -> None:
+        """Called by the folder watcher when files have appeared: add them and analyse them."""
+        lib = self.lib
+        if lib is None:
+            return
+        if self.busy:  # analysis or a file operation is running: try again when it's finished
+            self._when_idle(self.bring_in_new_files)
+            return
+        new = lib.add_new_files()
+        if not new:
+            return
+        self.views["cull"].apply_filters()
+        self.refresh_counts()
+        n = len(new)
+        self.toast(f"{n} new photo{'s' if n != 1 else ''} added.", "info")
+        if lib.pending_paths():
+            self.start_analysis()
+
+    def show_palette(self) -> None:
+        if self._palette is None:
+            from .palette import Palette
+
+            self._palette = Palette(self)
+        self._palette.open()
 
     def reload_library(self, keep_view: bool = True, recursive: Optional[bool] = None) -> None:
         if not self.lib:
@@ -384,131 +439,6 @@ class App(tk.Tk):
             if then:
                 self.after(800, lambda: self._when_idle(then))
 
-    def _when_idle(self, fn) -> None:
-        if self.busy:
-            self.after(300, lambda: self._when_idle(fn))
-        else:
-            fn()
-
-    # ================================================================ tasks
-    @property
-    def busy(self) -> bool:
-        return self._task_thread is not None and self._task_thread.is_alive()
-
-    def run_task(self, label: str, work: Callable, on_done: Callable, on_error: Optional[Callable] = None,
-                 indeterminate: bool = False) -> None:
-        if self.busy:
-            self.toast("Please wait for the current task to finish (or press Stop).", "warn")
-            return
-        self._task_stop = False
-        self.analyse_btn.pack_forget()
-        self.progress.pack(side="left")
-        self.stop_btn.pack(side="left", padx=(px(8), 0))
-        self.task_label.pack_forget()
-        self.task_label.pack(side="left", padx=px(10))
-        self.task_label.configure(text=label, fg=T.TEXT)
-        if indeterminate:
-            self.progress.configure(mode="indeterminate")
-            self.progress.start(12)
-        else:
-            self.progress.configure(mode="determinate", value=0, maximum=100)
-        t0 = time.monotonic()
-
-        def progress(done, total, name=""):
-            self._task_q.put(("progress", done, total, name, t0))
-
-        def target():
-            try:
-                res = work(progress, lambda: self._task_stop)
-                self._task_q.put(("done", on_done, res))
-            except Exception as e:  # noqa: BLE001
-                tb = traceback.format_exc()
-                self._task_q.put(("error", on_error, e, tb))
-
-        self._task_label_base = label
-        self._task_thread = threading.Thread(target=target, daemon=True)
-        self._task_thread.start()
-
-    def stop_task(self) -> None:
-        self._task_stop = True
-        self.task_label.configure(text="Stopping…")
-
-    def _end_task_ui(self) -> None:
-        self.images.defer_uncached = False
-        self.progress.stop()
-        self.progress.pack_forget()
-        self.stop_btn.pack_forget()
-        self.task_label.pack_forget()
-        self.analyse_btn.pack(side="left")
-        self.task_label.pack(side="left", padx=px(10))
-        self.task_label.configure(text="", fg=T.MUTE)
-        self._update_analyse_hint()
-
-    def _poll_task(self) -> None:
-        try:
-            while True:
-                msg = self._task_q.get_nowait()
-                if msg[0] == "progress":
-                    _, done, total, name, t0 = msg
-                    if total:
-                        if str(self.progress.cget("mode")) != "determinate" or float(self.progress.cget("maximum")) != total:
-                            self.progress.stop()
-                            self.progress.configure(mode="determinate", maximum=total, value=0)
-                        self._progress_target = done
-                        self._smooth_progress()
-                        el = time.monotonic() - t0
-                        eta = ""
-                        if done > 3 and done < total:
-                            rem = el / done * (total - done)
-                            eta = f" · about {int(rem // 60)}m {int(rem % 60)}s left" if rem >= 60 else f" · {int(rem)}s left"
-                        self.task_label.configure(text=f"{self._task_label_base} {done}/{total}{eta}")
-                elif msg[0] == "done":
-                    _, cb, res = msg
-                    self._end_task_ui()
-                    try:
-                        cb(res)
-                    except Exception:
-                        self._report_exception(*sys.exc_info())
-                elif msg[0] == "error":
-                    _, cb, e, tb = msg
-                    self._end_task_ui()
-                    if cb:
-                        cb(e)
-                    else:
-                        self._show_error(e, tb)
-        except queue.Empty:
-            pass
-        if self._analysis_updates and time.monotonic() - self._last_live_refresh > 0.6:
-            keys = self._analysis_updates
-            self._analysis_updates = set()
-            self._last_live_refresh = time.monotonic()
-            for k in keys:
-                self.images.invalidate(k)
-            if self.current_view == "cull":
-                self.views["cull"].grid.redraw()
-            self.refresh_counts()
-        self.after(60, self._poll_task)
-
-    def _smooth_progress(self) -> None:
-        """Glide the bar towards the latest value instead of jumping."""
-        if getattr(self, "_progress_job", None):
-            return
-
-        def tick():
-            self._progress_job = None
-            try:
-                cur = float(self.progress.cget("value"))
-            except tk.TclError:
-                return
-            target = getattr(self, "_progress_target", cur)
-            nxt = cur + (target - cur) * 0.35
-            if abs(target - nxt) < 0.05:
-                nxt = target
-            self.progress.configure(value=nxt)
-            if nxt != target:
-                self._progress_job = self.after(16, tick)
-
-        self._progress_job = self.after(16, tick)
 
     def start_analysis(self, force: bool = False) -> None:
         lib = self.lib
@@ -610,279 +540,7 @@ class App(tk.Tk):
     def toast_undo(self, msg: str) -> None:
         self.toast(msg, "ok", action=("Undo", self.undo_decision))
 
-    # ================================================================ decisions
-    def _targets(self) -> List[Photo]:
-        v = self.views.get(self.current_view)
-        if v is not None and hasattr(v, "selection"):
-            return v.selection()
-        return []
 
-    def save_selected_as_jpg(self, photos: Optional[List[Photo]] = None) -> None:
-        """Ask for size / quality / folder, then write JPEGs of the selected photos with their edits."""
-        if not self.lib:
-            return
-        photos = list(photos if photos is not None else self._targets())
-        if not photos:
-            return self.toast("Select some photos first.", "warn")
-        from .jpg_dialog import SaveJpgDialog
-
-        SaveJpgDialog(self, photos)
-
-    def run_save_jpg(self, photos: List[Photo], opts: dict) -> None:
-        """Write JPEGs with the options chosen in the Save as JPG dialog (see ``jpg_dialog``)."""
-        lib = self.lib
-        if lib is None:
-            return
-        from ..core import web_export as we
-
-        dest = Path(opts["dest"])
-        if opts.get("subfolder", True):
-            dest = dest / f"{lib.root.name} - JPG"
-
-        def work(progress, stop):
-            return we.save_as_jpg(lib, photos, dest, int(opts.get("quality", 95)), progress, stop,
-                                  long_edge=int(opts.get("long_edge", 0)), apply_edits=bool(opts.get("edits", True)),
-                                  keep_exif=bool(opts.get("exif", True)), rename_template=opts.get("rename", ""),
-                                  artist=self.settings.get("artist", ""), copyright=self.settings.get("copyright", ""))
-
-        def done(res):
-            n, _journal, errors = res
-            self.toast(f"Saved {n} JPG{'s' if n != 1 else ''} to {dest.name}."
-                       + (f" {len(errors)} failed." if errors else ""), "warn" if errors else "ok")
-            if n and opts.get("open", True):
-                fo.open_in_file_manager(dest)
-
-        self.run_task("Saving JPGs", work, done)
-
-    # ================================================================ edits
-    def open_editor(self, photo: Optional[Photo] = None) -> None:
-        if not self.lib:
-            return
-        src = self.views.get(self.current_view)
-        if photo is None and src is not None and hasattr(src, "grid"):
-            photo = src.grid.current
-        cull = self.views["cull"]
-        if photo is not None:
-            if cull.mode != "grid":
-                cull.close_viewer()
-            if photo.key not in cull.grid.index:
-                cull.reset_filters()
-            cull.grid.select(photo)
-        self.switch_view("edit")
-
-    def apply_edits_to(self, photos: List[Photo], edit: Optional[dict], keys: Optional[List[str]] = None,
-                       message: str = "") -> None:
-        """Set (``keys`` None) or paste (only ``keys``) develop settings on several photos."""
-        if not self.lib or not photos:
-            return
-        from ..core import develop as dv
-
-        before = [(p, p.edit) for p in photos]
-        for p in photos:
-            new = dv.merge(p.edit or {}, edit or {}, keys) if keys is not None else (edit or {})
-            self.lib.set_edit([p], None if dv.EditSettings.from_json(new).is_default else new)
-            self.images.invalidate(p.key)
-        self._edit_undo = before
-        self.refresh_counts()
-        self._refresh_after_edits(photos)
-        if message:
-            self.toast(message, "ok", action=("Undo", self.undo_edits))
-
-    def undo_edits(self) -> None:
-        before = getattr(self, "_edit_undo", None)
-        if not before or not self.lib:
-            return
-        for p, e in before:
-            self.lib.set_edit([p], e)
-            self.images.invalidate(p.key)
-        self._edit_undo = None
-        self.refresh_counts()
-        self._refresh_after_edits([p for p, _e in before])
-
-    def _refresh_after_edits(self, photos: List[Photo]) -> None:
-        v = self.views.get(self.current_view)
-        if self.current_view == "cull":
-            v.refresh([p.key for p in photos])
-        elif self.current_view == "edit":
-            ed = v
-            if ed.photo in photos:
-                ed.open(ed.photo)
-            ed.strip.redraw()
-        elif self.current_view == "groups":
-            v.refresh()
-
-    def copy_edits(self, p: Photo) -> None:
-        self.edit_clipboard = dict(p.edit or {})
-        self.toast(f"Copied the edits of {p.name}." if p.edited else f"{p.name} has no edits - pasting this "
-                   "will clear edits.", "ok" if p.edited else "info")
-
-    def paste_edits(self, photos: Optional[List[Photo]] = None) -> None:
-        photos = list(photos if photos is not None else self._targets())
-        if self.edit_clipboard is None:
-            return self.toast("Copy a photo's edits first (right-click › Copy edits, or Ctrl+Shift+C).", "info")
-        from .edit_view import PASTE_KEYS
-
-        self.apply_edits_to(photos, self.edit_clipboard, PASTE_KEYS,
-                            f"Pasted edits to {len(photos)} photo{'s' if len(photos) != 1 else ''}.")
-
-    def apply_look_to(self, photos: List[Photo], name: str) -> None:
-        """Apply a look (edit preset) to several photos, keeping each one's crop and own corrections."""
-        from ..core import looks as lk
-
-        look = lk.all_looks().get(name)
-        if look is None or not photos or not self.lib:
-            return
-        before = [(p, p.edit) for p in photos]
-        for p in photos:
-            self.lib.set_edit([p], lk.apply_look(p.edit, look) or None)
-            self.images.invalidate(p.key)
-        self._edit_undo = before
-        self.refresh_counts()
-        self._refresh_after_edits(photos)
-        self.toast(f"Applied \"{name}\" to {len(photos)} photo{'s' if len(photos) != 1 else ''}.", "ok",
-                   action=("Undo", self.undo_edits))
-
-    def reset_edits(self, photos: Optional[List[Photo]] = None) -> None:
-        photos = [p for p in (photos if photos is not None else self._targets()) if p.edited]
-        if photos:
-            self.apply_edits_to(photos, None, None, f"Removed edits from {len(photos)} "
-                                                    f"photo{'s' if len(photos) != 1 else ''}.")
-
-    def auto_tone_photos(self, photos: Optional[List[Photo]] = None, white_balance: bool = False) -> None:
-        """Lightroom-style Auto on many photos at once (keeps any crop and other edits)."""
-        photos = list(photos if photos is not None else self._targets())
-        if not photos or not self.lib:
-            return self.toast("Select some photos first.", "warn")
-        lib = self.lib
-        from ..core import develop as dv
-
-        def work(progress, stop):
-            results = {}
-            for i, p in enumerate(photos, start=1):
-                if stop():
-                    break
-                src, _err = dv.load_photo_source(p, 640)
-                if src is not None:
-                    s = dv.EditSettings.from_json(p.edit)
-                    vals = dv.auto_tone(src, s)
-                    if white_balance:
-                        vals["temp"], vals["tint"] = dv.auto_white_balance(src, s)
-                    for k, v in vals.items():
-                        setattr(s, k, v)
-                    results[p.key] = s.to_json()
-                progress(i, len(photos), p.name)
-            return results
-
-        def done(results):
-            before = [(p, p.edit) for p in photos if p.key in results]
-            for p, _e in before:
-                lib.set_edit([p], results[p.key])
-                self.images.invalidate(p.key)
-            self._edit_undo = before
-            self.refresh_counts()
-            self._refresh_after_edits(photos)
-            self.toast(f"Auto applied to {len(results)} photo{'s' if len(results) != 1 else ''}. "
-                       "Fine-tune any of them in Edit.", "ok", action=("Undo", self.undo_edits))
-
-        self.run_task("Auto tone", work, done)
-
-    def push_undo(self, photos: List[Photo]) -> None:
-        snap = [(p, p.rating, p.flag, p.label, p.touched) for p in photos]
-        self.undo_stack.append(snap)
-        del self.undo_stack[:-60]
-
-    def undo_decision(self) -> None:
-        if not self.undo_stack or not self.lib:
-            self.toast("Nothing to undo.", "info")
-            return
-        snap = self.undo_stack.pop()
-        for p, r, f, l, t in snap:
-            p.rating, p.flag, p.label, p.touched = r, f, l, t
-        self.lib.mark_dirty()
-        self.refresh_all()
-        self.toast(f"Undid change to {len(snap)} photo{'s' if len(snap) != 1 else ''}.", "info")
-
-    def _after_decision(self, targets: List[Photo]) -> None:
-        self.refresh_counts()
-        view = self.views.get(self.current_view)
-        if self.current_view == "cull":
-            cull = view
-            if self.auto_advance.get() and len(targets) == 1 and cull.mode in ("grid", "loupe"):
-                nxt = cull.grid.next_after(targets[0])
-                if nxt is not None:
-                    cull.grid.select(nxt)
-            cull.refresh([p.key for p in targets])
-        elif self.current_view == "edit":
-            view.refresh()
-        elif self.current_view == "groups":
-            if self.auto_advance.get() and len(targets) == 1:
-                nxt = view.grid.next_after(targets[0])
-                if nxt is not None:
-                    view.grid.select(nxt)
-            view.refresh()
-
-    def _stamp(self, targets: List[Photo], kind: str) -> None:
-        """Brief visual confirmation on the photo(s) just decided."""
-        view = self.views.get(self.current_view)
-        if self.current_view == "cull" and view.mode != "grid":
-            pane = view.loupe.pane if view.mode == "loupe" else view.compare.panes[view.compare.active]
-            pane.flash(kind)
-        elif self.current_view in ("cull", "groups"):
-            for p in targets[:30]:
-                view.grid.stamp(p, kind)
-
-    def decide_flag(self, flag: Optional[str]) -> None:
-        targets = self._targets()
-        if not targets or not self.lib:
-            return
-        self.push_undo(targets)
-        self.lib.set_flag(targets, flag)
-        self._stamp(targets, {"pick": "pick", "reject": "reject"}.get(flag or "", "clear"))
-        self._after_decision(targets)
-
-    def decide_rating(self, n: int) -> None:
-        targets = self._targets()
-        if not targets or not self.lib:
-            return
-        self.push_undo(targets)
-        self.lib.set_rating(targets, n)
-        self._stamp(targets, f"star{n}")
-        self._after_decision(targets)
-
-    def decide_label(self, label: Optional[str]) -> None:
-        targets = self._targets()
-        if not targets or not self.lib:
-            return
-        self.push_undo(targets)
-        self.lib.set_label(targets, label)
-        self.refresh_counts()
-        self.views[self.current_view].refresh() if hasattr(self.views[self.current_view], "refresh") else None
-
-    def keep_best_of(self, photos: List[Photo]) -> None:
-        if len(photos) < 2 or not self.lib:
-            return
-        analysed = [p for p in photos if p.quality]
-        if not analysed:
-            return
-        from ..core import grouping
-
-        items = [self.lib._group_input(p) for p in analysed]
-        best = analysed[grouping.best_in_group(items, list(range(len(items))))]
-        self.push_undo(photos)
-        self.lib.set_flag([best], FLAG_PICK)
-        self.lib.set_flag([p for p in photos if p is not best], FLAG_REJECT)
-        self.refresh_all()
-        self.toast_undo(f"Picked {best.name}, rejected {len(photos) - 1} others.")
-
-    def make_best(self, p: Photo) -> None:
-        if self.lib:
-            self.lib.set_group_best(p.key)
-            self.refresh_all()
-
-    def remove_from_group(self, p: Photo) -> None:
-        if self.lib:
-            self.lib.remove_from_group(p.key)
-            self.refresh_all()
 
     def show_group(self, gid: int) -> None:
         self.switch_view("groups")
@@ -1058,6 +716,7 @@ class App(tk.Tk):
 
     def on_close(self) -> None:
         self._task_stop = True
+        self.watcher.stop()
         try:
             zoomed = self.state() == "zoomed"
         except tk.TclError:

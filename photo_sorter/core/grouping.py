@@ -308,7 +308,7 @@ def compute_groups(
     cluster_of = list(range(n))
     members: Dict[int, List[int]] = {i: [i] for i in range(n)}
 
-    for s, i, j in scored:
+    for _s, i, j in scored:
         ca, cb = cluster_of[i], cluster_of[j]
         if ca == cb:
             continue
@@ -331,7 +331,7 @@ def compute_groups(
 
     groups: List[Group] = []
     order_keys: List[tuple] = []
-    for root, mem in members.items():
+    for _root, mem in members.items():
         if len(mem) < 2:
             continue
         mem_sorted = sorted(mem, key=lambda i: (items[i].time or datetime.min, items[i].name.lower()))

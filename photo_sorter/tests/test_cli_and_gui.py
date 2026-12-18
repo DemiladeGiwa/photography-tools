@@ -1,5 +1,3 @@
-import os
-import sys
 
 import pytest
 
@@ -139,7 +137,7 @@ def test_gui_edit_screen(shoot, monkeypatch, tmp_path):
     ed.set_zoom(1.0)
     pump(200, lambda: ed.zoom_img is not None and ed._zoom_req_key is None)
     assert ed.zoom == 1.0 and ed.zoom_img is not None and ed.zoom_img[0] is not None
-    W, H = ed.canvas.winfo_width(), ed.canvas.winfo_height()
+    W = ed.canvas.winfo_width()
     FW, FH = ed._full_size()
     assert ed.zoom_img[3].shape[1] == min(W, FW) or abs(ed.zoom_img[3].shape[1] - min(W, FW)) <= 2
     ed.on_slider("shadows", 30, False)  # dragging while zoomed re-renders just that area

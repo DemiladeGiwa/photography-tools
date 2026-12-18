@@ -17,6 +17,7 @@ from . import theme as T
 from .images import edit_sig
 from .theme import px
 
+
 def _rgb(hex_color: str):
     h = hex_color.lstrip("#")
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))

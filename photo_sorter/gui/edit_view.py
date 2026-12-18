@@ -553,7 +553,7 @@ class EditView(tk.Frame):
                     if getattr(self, "_zoom_used", False):
                         # You've been zooming: get the full-size image ready while you look at this one.
                         tok = self.token
-                        self.after(900, lambda: tok == self.token and self.zoom is None and self._prefetch_full())
+                        self.after(900, lambda tok=tok: tok == self.token and self.zoom is None and self._prefetch_full())
                 elif kind == "rendered":
                     _, _, seq, rgb, hist, crop_mode = msg
                     if seq < self._shown_seq:

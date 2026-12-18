@@ -79,7 +79,7 @@ def _bins64(hist: np.ndarray) -> List[float]:
 
 def compute_exposure_signals(bgr: np.ndarray, gray: Optional[np.ndarray] = None) -> dict:
     """Compute raw pixel exposure and luminance signals from an image buffer.
-    
+
     Pure function of pixels — cached in SQLite for fast multi-pass filtering.
     """
     if gray is None:
@@ -190,7 +190,6 @@ def score_exposure(signals: dict) -> ExposureResult:
     sh_clip = signals.get("shadow_clip_frac", 0.0)
     r_clip = signals.get("r_clip_frac", 0.0)
     b_clip = signals.get("b_clip_frac", 0.0)
-    spec_clip = signals.get("specular_clip_frac", 0.0)
     area_clip = signals.get("area_clip_frac", hl_clip)
     dr_util = signals.get("dynamic_range_utilization", 70.0)
     tonal = signals.get("tonal_zones", {})

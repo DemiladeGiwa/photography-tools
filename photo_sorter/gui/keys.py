@@ -23,6 +23,7 @@ SHORTCUTS = [
     ("+ / −  or scroll", "Edit: zoom in / out (50% – 400%)"),
     ("R", "Edit: crop tool"), ("V", "Edit: black & white"),
     ("Ctrl+Shift+C / V", "Copy / paste edits"),
+    ("Ctrl+K", "All commands (search for any action)"), ("Ctrl+T", "Keywords and caption"),
     ("Ctrl+Z", "Undo last decision (or edit, in Edit)"), ("Ctrl+O", "Open folder"), ("Ctrl+F", "Search"),
     ("Ctrl+I", "Import from card"), ("Ctrl+J", "Save selected as JPG"), ("F5", "Analyse"), ("F11", "Full screen"),
     ("Ctrl+,", "Settings"),
@@ -82,6 +83,10 @@ def _ctrl_key(app, ks: str, shift: bool = False) -> None:
         app.undo_decision()
     elif low == "o":
         app.open_folder()
+    elif low == "k":
+        app.show_palette()
+    elif low == "t" and app.lib and app.current_view in ("cull", "groups", "edit"):
+        app.edit_keywords()
     elif low == "a" and app.current_view in ("cull", "groups") and app.lib:
         app.views[app.current_view].grid.select_all()
     elif low == "f" and app.lib:

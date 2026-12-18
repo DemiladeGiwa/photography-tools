@@ -14,6 +14,7 @@ Rules this module enforces:
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -23,7 +24,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from .constants import CACHE_DIRNAME, JOURNAL_DIRNAME, REJECTED_DIRNAME, SIDECAR_EXTS
 
@@ -397,23 +398,108 @@ def xmp_path_for(image_path: Path) -> Path:
     return lr_style
 
 
-def read_xmp(image_path: Path) -> Tuple[Optional[int], Optional[str]]:
-    """Read (rating, label) from an existing sidecar, if any."""
+def _sidecar_text(image_path: Path) -> Optional[str]:
     for cand in (image_path.with_suffix(".xmp"), image_path.with_name(image_path.name + ".xmp")):
         if cand.exists():
             try:
-                text = cand.read_text(encoding="utf-8", errors="ignore")
+                return cand.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            rating = label = None
-            m = re.search(r'xmp:Rating\s*=\s*"(-?\d+)"', text) or re.search(r"<xmp:Rating>(-?\d+)</xmp:Rating>", text)
-            if m:
-                rating = int(m.group(1))
-            m = re.search(r'xmp:Label\s*=\s*"([^"]*)"', text) or re.search(r"<xmp:Label>([^<]*)</xmp:Label>", text)
-            if m:
-                label = m.group(1) or None
-            return rating, label
-    return None, None
+    return None
+
+
+def read_xmp(image_path: Path) -> Tuple[Optional[int], Optional[str]]:
+    """Read (rating, label) from an existing sidecar, if any."""
+    info = read_xmp_info(image_path)
+    return info.rating, info.label
+
+
+@dataclass
+class XmpInfo:
+    rating: Optional[int] = None
+    label: Optional[str] = None
+    keywords: List[str] = field(default_factory=list)
+    caption: str = ""
+
+    @property
+    def empty(self) -> bool:
+        return self.rating is None and not self.label and not self.keywords and not self.caption
+
+
+def read_xmp_info(image_path: Path) -> XmpInfo:
+    """Rating, colour label, keywords (dc:subject) and caption (dc:description) from the sidecar."""
+    info = XmpInfo()
+    text = _sidecar_text(image_path)
+    if text is None:
+        return info
+    m = re.search(r'xmp:Rating\s*=\s*"(-?\d+)"', text) or re.search(r"<xmp:Rating>(-?\d+)</xmp:Rating>", text)
+    if m:
+        info.rating = int(m.group(1))
+    m = re.search(r'xmp:Label\s*=\s*"([^"]*)"', text) or re.search(r"<xmp:Label>([^<]*)</xmp:Label>", text)
+    if m:
+        info.label = html.unescape(m.group(1)) or None
+    m = re.search(r"<dc:subject>(.*?)</dc:subject>", text, re.S)
+    if m:
+        info.keywords = clean_keywords(html.unescape(k) for k in re.findall(r"<rdf:li[^>]*>([^<]*)</rdf:li>", m.group(1)))
+    m = re.search(r"<dc:description>(.*?)</dc:description>", text, re.S)
+    if m:
+        items = re.findall(r"<rdf:li[^>]*>([^<]*)</rdf:li>", m.group(1))
+        info.caption = html.unescape(items[0]).strip() if items else ""
+    return info
+
+
+def clean_keywords(words: Iterable[str]) -> List[str]:
+    """Trimmed, de-duplicated (case-insensitively, first spelling wins), order kept."""
+    out: List[str] = []
+    seen = set()
+    for w in words:
+        if not isinstance(w, str):
+            continue
+        w = " ".join(w.split())
+        if w and w.lower() not in seen:
+            seen.add(w.lower())
+            out.append(w)
+    return out
+
+
+_DC_NS = 'xmlns:dc="http://purl.org/dc/elements/1.1/"'
+
+
+def _set_element(text: str, name: str, inner: Optional[str]) -> str:
+    """Replace (or remove, with ``inner=None``) the element ``<name>...</name>`` in the first
+    rdf:Description. A self-closing Description is opened up so it can hold child elements."""
+    text = re.sub(rf"\s*<{name}>.*?</{name}>", "", text, flags=re.S)
+    text = re.sub(rf"\s*<{name}\s*/>", "", text)
+    if inner is None:
+        return text
+    m = re.search(r"<rdf:Description\b[^>]*?(/?)>", text, re.S)
+    if not m:
+        raise ValueError("no rdf:Description")
+    head = m.group(0)
+    if name.startswith("dc:") and "xmlns:dc=" not in text:
+        head = head[:-2 if m.group(1) else -1].rstrip() + f" {_DC_NS}" + ("/>" if m.group(1) else ">")
+    element = f"\n   <{name}>{inner}</{name}>"
+    if m.group(1):  # <rdf:Description .../>  ->  <rdf:Description ...> element </rdf:Description>
+        return text[:m.start()] + head[:-2].rstrip() + ">" + element + "\n  </rdf:Description>" + text[m.end():]
+    end = text.find("</rdf:Description>", m.end())
+    if end < 0:
+        raise ValueError("unclosed rdf:Description")
+    body = text[m.end():end].rstrip()
+    return text[:m.start()] + head + body + element + "\n  " + text[end:]
+
+
+def _subject_xml(keywords: Sequence[str]) -> Optional[str]:
+    if not keywords:
+        return None
+    items = "".join(f"\n     <rdf:li>{html.escape(k, quote=False)}</rdf:li>" for k in keywords)
+    return f"\n    <rdf:Bag>{items}\n    </rdf:Bag>\n   "
+
+
+def _description_xml(caption: str) -> Optional[str]:
+    if not caption.strip():
+        return None
+    return (f'\n    <rdf:Alt>\n     <rdf:li xml:lang="x-default">{html.escape(caption.strip(), quote=False)}'
+            "</rdf:li>\n    </rdf:Alt>\n   ")
 
 
 def _set_attr(text: str, name: str, value: Optional[str]) -> str:
@@ -438,19 +524,27 @@ def _set_attr(text: str, name: str, value: Optional[str]) -> str:
     return text[:insert_at] + extra + text[insert_at:]
 
 
-def write_xmp(image_path: Path, rating: Optional[int], label: Optional[str]) -> Path:
-    """Create or update the photo's sidecar with rating (-1 = rejected, 0-5) and colour label.
+def write_xmp(image_path: Path, rating: Optional[int], label: Optional[str],
+              keywords: Optional[Sequence[str]] = None, caption: Optional[str] = None) -> Path:
+    """Create or update the photo's sidecar with rating (-1 = rejected, 0-5) and colour label, and
+    optionally keywords (dc:subject) and caption (dc:description). ``None`` leaves those untouched;
+    an empty list / string removes them.
 
-    Existing sidecar content (develop settings, keywords, ...) is preserved.
+    Existing sidecar content (develop settings, other metadata, ...) is preserved.
     """
     xmp = xmp_path_for(image_path)
     rating_s = None if rating is None else str(int(rating))
-    label_s = label if label else None
+    label_s = html.escape(label) if label else None
+    text = None
     if xmp.exists():
         text = xmp.read_text(encoding="utf-8", errors="ignore")
         try:
             new = _set_attr(text, "Rating", rating_s)
             new = _set_attr(new, "Label", label_s)
+            if keywords is not None:
+                new = _set_element(new, "dc:subject", _subject_xml(clean_keywords(keywords)))
+            if caption is not None:
+                new = _set_element(new, "dc:description", _description_xml(caption))
             tmp = xmp.with_suffix(".xmp.tmp")
             tmp.write_text(new, encoding="utf-8")
             os.replace(tmp, xmp)
@@ -463,7 +557,12 @@ def write_xmp(image_path: Path, rating: Optional[int], label: Optional[str]) -> 
         attrs += f'\n    xmp:Rating="{rating_s}"'
     if label_s:
         attrs += f'\n    xmp:Label="{label_s}"'
-    xmp.write_text(_XMP_TEMPLATE.format(attrs=attrs), encoding="utf-8")
+    new = _XMP_TEMPLATE.format(attrs=attrs)
+    if keywords:
+        new = _set_element(new, "dc:subject", _subject_xml(clean_keywords(keywords)))
+    if caption:
+        new = _set_element(new, "dc:description", _description_xml(caption))
+    xmp.write_text(new, encoding="utf-8")
     return xmp
 
 

@@ -11,8 +11,7 @@ point every caller should use, and its result is what gets cached by
 from __future__ import annotations
 
 import re
-
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional

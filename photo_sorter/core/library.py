@@ -23,13 +23,14 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import analysis as an
-from . import blur_detector, exposure, faces as face_mod, grouping, scoring
+from . import blur_detector, exposure, grouping, scoring
+from . import faces as face_mod
 from .cache import SignatureCache
-from .constants import (ALL_EXTS, CACHE_DIRNAME, RAW_EXTS, SKIP_DIR_NAMES, STATE_FILE_NAME)
-from .file_operations import read_xmp
+from .constants import ALL_EXTS, CACHE_DIRNAME, RAW_EXTS, SKIP_DIR_NAMES, STATE_FILE_NAME
+from .file_operations import clean_keywords, read_xmp_info
 from .metadata import PhotoMetadata
 
 FLAG_PICK = "pick"
@@ -86,6 +87,8 @@ class Photo:
     label: Optional[str] = None
     touched: bool = False  # user made a decision by hand (auto-cull won't override)
     edit: Optional[dict] = None  # non-destructive develop settings (see develop.EditSettings), applied on export
+    keywords: List[str] = field(default_factory=list)  # written to XMP as dc:subject
+    caption: str = ""  # written to XMP as dc:description
 
     group_id: Optional[int] = None
     is_best: bool = False
@@ -275,6 +278,16 @@ class Library:
         photos = discover(self.root, self.recursive)
         decisions = self._saved_state.get("decisions", {})
         self.settings = ScoringSettings.from_json(self._saved_state.get("settings", {}))
+        self._restore(photos, decisions)
+        with self._lock:
+            self.photos = photos
+            self.by_key = {p.key: p for p in photos}
+        self.recompute(regroup=False)
+        if not self._restore_groups():
+            self.compute_groups()
+
+    def _restore(self, photos: Sequence[Photo], decisions: dict) -> None:
+        """Saved decisions (or, failing that, an XMP sidecar) and any cached analysis for each photo."""
         cached = self.cache.get_many(p.display for p in photos) if self.cache is not None else {}
         for p in photos:
             d = decisions.get(p.key)
@@ -286,30 +299,57 @@ class Library:
                 p.best_override = bool(d.get("b", False))
                 e = d.get("e")
                 p.edit = e if isinstance(e, dict) and e else None
+                k = d.get("k")
+                p.keywords = clean_keywords(k) if isinstance(k, list) else []
+                c = d.get("c")
+                p.caption = c.strip() if isinstance(c, str) else ""
             else:
                 self._import_xmp(p)
             # cached analysis available immediately -> instant reopen
             hit = cached.get(str(p.display))
             if hit and hit.get("version") == an.ANALYSIS_VERSION and "error" not in hit:
                 self._attach(p, hit)
+
+    def file_signature(self) -> frozenset:
+        """(path, size) of every image file in the folder - cheap enough to poll every few seconds."""
+        out = set()
+        for f in _iter_image_files(self.root, self.recursive):
+            try:
+                out.add((str(f), f.stat().st_size))
+            except OSError:
+                continue
+        return frozenset(out)
+
+    def add_new_files(self) -> List[Photo]:
+        """Add photos that appeared in the folder since it was scanned (tethering, a card copy in another
+        window...). Existing photos are left alone. Returns the new photos, which still need analysing."""
+        known_files = {str(f) for p in self.photos for f in p.files}
+        found = [p for p in discover(self.root, self.recursive)
+                 if p.key not in self.by_key and not any(str(f) in known_files for f in p.files)]
+        if not found:
+            return []
+        self._restore(found, self._saved_state.get("decisions", {}))
         with self._lock:
-            self.photos = photos
-            self.by_key = {p.key: p for p in photos}
+            self.photos = self.photos + found
+            self.by_key.update({p.key: p for p in found})
         self.recompute(regroup=False)
-        if not self._restore_groups():
-            self.compute_groups()
+        return found
 
     def _import_xmp(self, p: Photo) -> None:
+        """Pick up decisions made in Lightroom & co. for a photo this app hasn't seen before."""
         for f in p.files:
-            rating, label = read_xmp(f)
-            if rating is not None or label:
-                if rating is not None and rating < 0:
-                    p.flag = FLAG_REJECT
-                elif rating is not None:
-                    p.rating = max(0, min(5, rating))
-                if label:
-                    p.label = label
-                return
+            info = read_xmp_info(f)
+            if info.empty:
+                continue
+            if info.rating is not None and info.rating < 0:
+                p.flag = FLAG_REJECT
+            elif info.rating is not None:
+                p.rating = max(0, min(5, info.rating))
+            if info.label:
+                p.label = info.label
+            p.keywords = info.keywords
+            p.caption = info.caption
+            return
 
     def pending_paths(self) -> List[Photo]:
         return [p for p in self.photos if p.data is None]
@@ -515,6 +555,28 @@ class Library:
             p.touched = True
         self.mark_dirty()
 
+    def set_keywords(self, photos: Sequence[Photo], add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
+        """Add and/or remove keywords (case-insensitively) on every photo."""
+        gone = {k.lower() for k in clean_keywords(remove)}
+        for p in photos:
+            p.keywords = clean_keywords([k for k in p.keywords if k.lower() not in gone] + list(add))
+        self.mark_dirty()
+
+    def set_caption(self, photos: Sequence[Photo], caption: str) -> None:
+        for p in photos:
+            p.caption = caption.strip()
+        self.mark_dirty()
+
+    def all_keywords(self) -> List[Tuple[str, int]]:
+        """Every keyword in the shoot with how many photos have it, most used first."""
+        counts: Dict[str, int] = {}
+        spelling: Dict[str, str] = {}
+        for p in self.photos:
+            for k in p.keywords:
+                counts[k.lower()] = counts.get(k.lower(), 0) + 1
+                spelling.setdefault(k.lower(), k)
+        return sorted(((spelling[k], n) for k, n in counts.items()), key=lambda x: (-x[1], x[0].lower()))
+
     def set_edit(self, photos: Sequence[Photo], edit: Optional[dict]) -> None:
         """Store develop settings (a dict from ``EditSettings.to_json``); None or {} removes the edit."""
         for p in photos:
@@ -553,10 +615,14 @@ class Library:
             return
         decisions = dict(self._saved_state.get("decisions", {}))  # keep entries for files not present now
         for p in self.photos:
-            if p.flag or p.rating or p.label or p.touched or p.best_override or p.edit:
+            if p.flag or p.rating or p.label or p.touched or p.best_override or p.edit or p.keywords or p.caption:
                 decisions[p.key] = {"r": p.rating, "f": p.flag, "l": p.label, "t": p.touched, "b": p.best_override}
                 if p.edit:
                     decisions[p.key]["e"] = p.edit
+                if p.keywords:
+                    decisions[p.key]["k"] = list(p.keywords)
+                if p.caption:
+                    decisions[p.key]["c"] = p.caption
             else:
                 decisions.pop(p.key, None)
         state = {"version": 1, "saved_at": time.time(), "decisions": decisions,
@@ -667,7 +733,8 @@ class PhotoFilter:
     only_faces: bool = False
     only_face_soft: bool = False
     min_quality: float = 0.0
-    text: str = ""
+    text: str = ""  # every word must appear in the name, folder, camera, lens, keywords or caption
+    keyword: Optional[str] = None
     folder: Optional[str] = None
 
     def matches(self, p: Photo) -> bool:
@@ -701,10 +768,12 @@ class PhotoFilter:
             return False
         if self.folder is not None and p.rel_dir != self.folder:
             return False
+        if self.keyword and self.keyword.lower() not in (k.lower() for k in p.keywords):
+            return False
         if self.text:
-            t = self.text.lower()
-            hay = f"{p.name} {p.rel_dir} {p.meta.model or ''} {p.meta.lens or ''}".lower()
-            if t not in hay:
+            hay = " ".join((p.name, p.rel_dir, p.meta.model or "", p.meta.lens or "", " ".join(p.keywords),
+                            p.caption)).lower()
+            if not all(word in hay for word in self.text.lower().split()):
                 return False
         return True
 
