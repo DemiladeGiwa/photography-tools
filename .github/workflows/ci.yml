@@ -1,0 +1,66 @@
+# Tests on every push and pull request, and a Windows build you can download from the run's
+# "Artifacts" section. Pushing a tag such as v4.6.0 also attaches the build to a GitHub Release.
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q xvfb python3-tk
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest ruff send2trash
+      - name: Lint
+        run: ruff check photo_sorter
+      - name: Test
+        run: xvfb-run -a python -m pytest -q
+
+  windows:
+    runs-on: windows-latest
+    needs: test
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyinstaller send2trash windnd
+          choco install innosetup -y --no-progress
+      - name: Test
+        run: python -m pytest -q
+      - name: Build
+        run: python scripts/build_standalone.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotographyTools-windows
+          path: |
+            dist/*.zip
+            dist/*Setup.exe
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.zip
+            dist/*Setup.exe
