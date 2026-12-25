@@ -105,7 +105,8 @@ def test_check_finds_an_installer_on_a_host_that_refuses_head(tmp_path, monkeypa
         info = updates.check(timeout=5)
         assert info is not None and info.newer and info.has_installer
         assert info.url.endswith("PhotographyTools-99.0.0-Setup.exe")
-        (serve / "PhotographyTools-99.0.0-Setup.exe").unlink()
+        # A newer version whose installer isn't published yet (no file to delete: Windows may still hold it open).
+        (serve / "__init__.py").write_text('__version__ = "99.1.0"\n')
         info = updates.check(timeout=5)
         assert info is not None and info.newer and not info.has_installer
     finally:
