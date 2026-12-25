@@ -66,9 +66,11 @@ def check(timeout: float = 6.0) -> Optional[UpdateInfo]:
     url = RELEASES_PAGE
     try:
         inst = INSTALLER_URL.format(v=latest)
-        req = urllib.request.Request(inst, headers=_UA, method="HEAD")
+        # GitHub sends release downloads on to signed storage links that refuse HEAD requests (401),
+        # so ask for the first two bytes instead: a Windows program starts with "MZ".
+        req = urllib.request.Request(inst, headers={**_UA, "Range": "bytes=0-1"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            if r.status == 200:
+            if r.status in (200, 206) and r.read(2) == b"MZ":
                 url = inst
     except Exception:
         pass

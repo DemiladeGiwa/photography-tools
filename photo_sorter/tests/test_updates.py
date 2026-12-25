@@ -71,3 +71,42 @@ def test_installer_is_looked_for_on_the_versions_release():
                    "v4.6.0/PhotographyTools-4.6.0-Setup.exe")
     assert updates.UpdateInfo("4.6.0", True, url).has_installer
     assert not updates.UpdateInfo("4.6.0", True, updates.RELEASES_PAGE).has_installer
+
+
+def test_check_finds_an_installer_on_a_host_that_refuses_head(tmp_path, monkeypatch):
+    """GitHub's release downloads end on storage links that answer HEAD with 401."""
+    import http.server
+    import threading
+
+    serve = tmp_path / "srv"
+    serve.mkdir()
+    (serve / "__init__.py").write_text('__version__ = "99.0.0"\n')
+    (serve / "PhotographyTools-99.0.0-Setup.exe").write_bytes(b"MZ" + b"\0" * 100)
+
+    class NoHead(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(serve), **k)
+
+        def do_HEAD(self):
+            self.send_error(401)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NoHead)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    for k in ("HTTPS_PROXY", "HTTP_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    monkeypatch.setattr(updates, "VERSION_URL", f"{base}/__init__.py")
+    monkeypatch.setattr(updates, "INSTALLER_URL", base + "/PhotographyTools-{v}-Setup.exe")
+    try:
+        info = updates.check(timeout=5)
+        assert info is not None and info.newer and info.has_installer
+        assert info.url.endswith("PhotographyTools-99.0.0-Setup.exe")
+        (serve / "PhotographyTools-99.0.0-Setup.exe").unlink()
+        info = updates.check(timeout=5)
+        assert info is not None and info.newer and not info.has_installer
+    finally:
+        httpd.shutdown()
