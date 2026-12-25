@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Update check finds release installers.** GitHub's release downloads refuse the quick check 4.6.0 used, so 4.6.0 copies only link to the releases page for the next version (install that one by hand). The check now asks for the file's first bytes instead.
+
 ## 4.6.0
 - **Command palette (Ctrl+K).** Every action, screen and setting in one searchable list. Type a few letters and press Enter; recent commands come first.
 - **Keywords and captions (Ctrl+T)** for one photo or a whole selection, with suggestions from keywords you already use. Search finds them, they're written to XMP sidecars for Lightroom (`dc:subject`, `dc:description`), and keywords already in a sidecar are read in when you open a folder.
