@@ -10,8 +10,8 @@ from ..core import grouping
 from ..core.library import FLAG_PICK, FLAG_REJECT, Photo
 from . import theme as T
 from .inspector import Inspector
-from .thumbgrid import ThumbGrid
 from .theme import px
+from .thumbgrid import ThumbGrid
 
 KIND_NAMES = {"burst": "Burst", "similar": "Similar shots", "duplicate": "Duplicates"}
 

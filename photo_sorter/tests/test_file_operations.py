@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from photo_sorter.core import file_operations as fo
 

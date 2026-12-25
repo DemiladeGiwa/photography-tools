@@ -1,12 +1,19 @@
 """Sharpness detection: must separate sharp from blurred regardless of subject matter."""
 
 import cv2
-import numpy as np
 
 from photo_sorter.core import blur_detector as bd
 
-from .conftest import (make_blurry_image, make_dark_image, make_low_texture_image, make_motion_blurred_image,
-                       make_noisy_image, make_scene, make_sharp_image, make_sharp_subject_blurred_bg)
+from .conftest import (
+    make_blurry_image,
+    make_dark_image,
+    make_low_texture_image,
+    make_motion_blurred_image,
+    make_noisy_image,
+    make_scene,
+    make_sharp_image,
+    make_sharp_subject_blurred_bg,
+)
 
 
 def _gray(seed):

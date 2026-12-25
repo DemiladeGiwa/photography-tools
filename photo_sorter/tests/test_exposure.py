@@ -2,9 +2,11 @@
 
 import cv2
 import numpy as np
+
 from photo_sorter.core import blur_detector as bd
 from photo_sorter.core import exposure as exp
-from .conftest import make_sharp_image, make_dark_image, make_bright_image
+
+from .conftest import make_bright_image, make_dark_image, make_sharp_image
 
 
 def make_well_exposed_image(size: int = 400) -> np.ndarray:
@@ -120,6 +122,7 @@ def test_combined_quality_scoring():
 
 def test_blurry_photo_quality_is_capped_even_if_well_exposed():
     from photo_sorter.core import scoring
+
     from .conftest import make_blurry_image
 
     well = make_well_exposed_image()

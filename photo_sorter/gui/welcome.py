@@ -6,10 +6,10 @@ import os
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
 
 from .. import __version__
 from ..core.constants import ALL_EXTS
+from . import icons
 from . import theme as T
 from .theme import px
 
@@ -21,6 +21,13 @@ TIPS = [
     "Right-click any photo and choose 'Find similar photos' to see every shot like it.",
     "Export can make share-ready JPEGs with a watermark, or hand your ratings to Lightroom.",
     "Every move, rename and delete can be undone from History.",
+    "Press E to edit a photo: Auto fixes the lighting, and RAW files keep their full highlight detail.",
+    "Edits never touch your originals. They're applied when you save JPGs (Ctrl+J).",
+    "In Edit, click the photo to see it at 100% - exactly as it will export - and check sharpening and noise.",
+    "Hover over a Look in Edit to preview it on your photo; save your own and apply it to a whole selection.",
+    "Refine › 'Focus missed the face' finds portraits where the eyes aren't sharp. Press H in the loupe to see them.",
+    "Export › Client proofing gallery: your client hearts favourites in a browser, you import their list as picks.",
+    "Right-click a selection › Edits › Auto tone to brighten a whole set of RAW files at once.",
 ]
 
 
@@ -52,13 +59,13 @@ class WelcomeView(tk.Frame):
         txt = tk.Frame(hero, bg=T.BG)
         txt.pack(side="left")
         tk.Label(txt, text="Photography Tools", bg=T.BG, fg=T.TEXT, font=T.font("big")).pack(anchor="w")
-        tk.Label(txt, text="Cull, group, organise and deliver a shoot - fast.", bg=T.BG, fg=T.MUTE,
+        tk.Label(txt, text="Cull, edit, organise and deliver a whole shoot from one window.", bg=T.BG, fg=T.MUTE,
                  font=T.font("body")).pack(anchor="w")
 
         actions = tk.Frame(self.wrap, bg=T.BG)
         actions.pack(fill="x", pady=(px(26), px(8)))
-        self._action_card(actions, "▦", "Open a folder", "Photos already on your computer", app.open_folder, 0)
-        self._action_card(actions, "⤓", "Import from card", "Copy from a memory card, sorted by date",
+        self._action_card(actions, "folder", "Open a folder", "Photos already on your computer", app.open_folder, 0)
+        self._action_card(actions, "import", "Import from card", "Copy from a memory card, sorted by date",
                           lambda: app.switch_view("import"), 1)
 
         tk.Label(self.wrap, text="RECENT", bg=T.BG, fg=T.FAINT, font=T.font("tiny"), anchor="w").pack(
@@ -93,10 +100,10 @@ class WelcomeView(tk.Frame):
         f = tk.Frame(parent, bg=T.SURF, cursor="hand2", highlightthickness=1, highlightbackground=T.LINE)
         f.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else px(12), 0))
         parent.columnconfigure(col, weight=1, uniform="a")
-        i = tk.Label(f, text=icon, bg=T.SURF, fg=T.ACC, font=T.font("big"), padx=px(16), pady=px(14))
-        i.pack(side="left")
+        i = tk.Label(f, image=icons.get(self, icon, px(26), T.ACC), bg=T.SURF)
+        i.pack(side="left", padx=(px(18), px(14)), pady=px(16))
         tf = tk.Frame(f, bg=T.SURF)
-        tf.pack(side="left", padx=(0, px(22)))
+        tf.pack(side="left", padx=(0, px(22)), pady=px(14))
         a = tk.Label(tf, text=title, bg=T.SURF, fg=T.TEXT, font=T.font("h2"), anchor="w")
         a.pack(anchor="w")
         b = tk.Label(tf, text=sub, bg=T.SURF, fg=T.MUTE, font=T.font("small"), anchor="w")

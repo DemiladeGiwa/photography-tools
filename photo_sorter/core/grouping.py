@@ -27,7 +27,7 @@ How it works
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -66,6 +66,7 @@ class GroupInput:
     sharpness: float = 0.0  # raw composite sharpness
     exposure: float = 50.0  # 0-100 exposure score
     quality: float = 50.0  # 0-100 overall quality
+    face_focus: Optional[float] = None  # eye sharpness of the main face (0-100), when there is one
 
 
 @dataclass
@@ -264,10 +265,17 @@ def candidate_pairs(items: Sequence[GroupInput], time_window: float = DEFAULT_TI
 def best_in_group(items: Sequence[GroupInput], member_idx: Sequence[int]) -> int:
     """Pick the strongest frame. Same content => raw sharpness is comparable."""
     max_sharp = max((items[i].sharpness for i in member_idx), default=0.0) or 1.0
+    with_faces = [items[i].face_focus for i in member_idx if items[i].face_focus is not None]
+    # In a group of people shots, the frame with the sharpest eyes wins over the one with the sharpest background.
+    use_faces = len(with_faces) >= max(2, len(member_idx) // 2)
+    max_face = max(with_faces, default=0.0) or 1.0
 
     def score(i: int) -> float:
         it = items[i]
         rel = it.sharpness / max_sharp
+        if use_faces:
+            face = (it.face_focus or 0.0) / max_face
+            return 0.25 * rel * 100.0 + 0.35 * face * 100.0 + 0.25 * it.exposure + 0.15 * it.quality
         return 0.55 * rel * 100.0 + 0.30 * it.exposure + 0.15 * it.quality
 
     return max(member_idx, key=score)
@@ -300,7 +308,7 @@ def compute_groups(
     cluster_of = list(range(n))
     members: Dict[int, List[int]] = {i: [i] for i in range(n)}
 
-    for s, i, j in scored:
+    for _s, i, j in scored:
         ca, cb = cluster_of[i], cluster_of[j]
         if ca == cb:
             continue
@@ -323,7 +331,7 @@ def compute_groups(
 
     groups: List[Group] = []
     order_keys: List[tuple] = []
-    for root, mem in members.items():
+    for _root, mem in members.items():
         if len(mem) < 2:
             continue
         mem_sorted = sorted(mem, key=lambda i: (items[i].time or datetime.min, items[i].name.lower()))

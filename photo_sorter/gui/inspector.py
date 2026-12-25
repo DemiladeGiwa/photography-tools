@@ -33,16 +33,22 @@ def _human_size(n: int) -> str:
 
 
 class _Bar(tk.Canvas):
-    """A thin score bar that can be updated."""
+    """A thin score bar that stretches to its row and can be updated."""
 
-    def __init__(self, parent, width: int = 110, height: int = 6):
-        super().__init__(parent, width=px(width), height=px(height), bg=T.SURF, highlightthickness=0, bd=0)
-        self._bar_w, self._bar_h = px(width), px(height)
+    def __init__(self, parent, height: int = 4):
+        super().__init__(parent, height=px(height), bg=T.SURF, highlightthickness=0, bd=0)
+        self._bar_h = px(height)
+        self._value, self._color = 0.0, T.SURF
         self._fill = self.create_rectangle(0, 0, 0, self._bar_h, fill=T.SURF, width=0)
+        self.bind("<Configure>", lambda e: self._draw())
 
     def set(self, value: float, color: str) -> None:
-        self.coords(self._fill, 0, 0, self._bar_w * max(0.0, min(1.0, value / 100.0)), self._bar_h)
-        self.itemconfigure(self._fill, fill=color)
+        self._value, self._color = max(0.0, min(1.0, value / 100.0)), color
+        self._draw()
+
+    def _draw(self) -> None:
+        self.coords(self._fill, 0, 0, max(1, self.winfo_width()) * self._value, self._bar_h)
+        self.itemconfigure(self._fill, fill=self._color)
 
 
 class _Section(tk.Frame):
@@ -177,12 +183,12 @@ class Inspector(tk.Frame):
         self.score_rows = {}
         for name in ("Sharpness", "Exposure"):
             r = tk.Frame(self.w_scores.body, bg=T.PANEL)
-            r.pack(fill="x", pady=(px(6), 0))
-            tk.Label(r, text=name, bg=T.PANEL, fg=T.MUTE, font=T.font("small"), width=10, anchor="w").pack(side="left")
-            b = _Bar(r)
-            b.pack(side="left", padx=(0, px(8)))
-            v = tk.Label(r, text="", bg=T.PANEL, fg=T.TEXT, font=T.font("small"))
-            v.pack(side="left")
+            r.pack(fill="x", pady=(px(8), 0))
+            tk.Label(r, text=name, bg=T.PANEL, fg=T.MUTE, font=T.font("small"), anchor="w").pack(side="left")
+            v = tk.Label(r, text="", bg=T.PANEL, fg=T.TEXT, font=T.font("small"), anchor="e")
+            v.pack(side="right")
+            b = _Bar(self.w_scores.body)
+            b.pack(fill="x", pady=(px(3), 0))
             self.score_rows[name] = (b, v)
 
         self.w_why = _Section(inner, "Why")
@@ -213,11 +219,28 @@ class Inspector(tk.Frame):
         compare_btn.pack(side="left", padx=px(4))
         self.group_btns = (view_btn, self.make_best_btn, compare_btn)
 
+        # --- keywords and caption
+        self.w_kw = _Section(inner, "Keywords")
+        self.kw_text = tk.Label(self.w_kw.body, text="", bg=T.PANEL, fg=T.TEXT, font=T.font("small"), anchor="nw",
+                                justify="left", wraplength=px(270), height=1)
+        self.kw_text.pack(fill="x")
+        self.caption_text = tk.Label(self.w_kw.body, text="", bg=T.PANEL, fg=T.MUTE, font=T.font("small"),
+                                     anchor="nw", justify="left", wraplength=px(270), height=1)
+        self.caption_text.pack(fill="x", pady=(px(2), 0))
+        kb = ttk.Button(self.w_kw.body, text="Edit keywords and caption", style="Small.TButton",
+                        command=lambda: self.app.edit_keywords())
+        kb.pack(anchor="w", pady=(px(6), 0))
+        T.tip(kb, "Ctrl+T. Keywords are written to XMP sidecars (dc:subject) with your ratings.")
+
         # --- info
         self.w_info = _Section(inner, "Info")
         self.info_rows: Dict[str, _Row] = {k: _Row(self.w_info.body, k)
-                                           for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Files")}
+                                           for k in ("Captured", "Camera", "Lens", "Settings", "Size", "Faces", "Files", "Edits")}
         self.w_files = tk.Frame(inner, bg=T.PANEL)
+        b = ttk.Button(self.w_files, text="Edit", style="Small.TButton",
+                       command=lambda: self.photo and self.app.open_editor(self.photo))
+        b.pack(side="left", padx=(0, px(4)))
+        T.tip(b, "Exposure, colour, crop and more (E). Applied when you save JPGs.")
         ttk.Button(self.w_files, text="Open", style="Small.TButton",
                    command=lambda: self.photo and self.app.open_external(self.photo)).pack(side="left")
         ttk.Button(self.w_files, text="Show in folder", style="Small.TButton",
@@ -313,6 +336,7 @@ class Inspector(tk.Frame):
             "why": (self.w_why, {"fill": "x"}),
             "hist": (self.w_hist, {"fill": "x"}),
             "group": (self.w_group, {"fill": "x"}),
+            "keywords": (self.w_kw, {"fill": "x"}),
             "info": (self.w_info, {"fill": "x"}),
             "files": (self.w_files, {"fill": "x", "padx": px(14), "pady": (px(12), px(16))}),
             "summary": (self.w_summary, {"fill": "x"}),
@@ -365,7 +389,7 @@ class Inspector(tk.Frame):
                                    ("Exposure", q.exposure_score, q.exposure_label)):
                 bar, v = self.score_rows[name]
                 bar.set(val, T.score_color(val))
-                _set(v, text=f"{val:.0f}  {lbl}")
+                _set(v, text=f"{lbl}  {val:.0f}")
             reasons = []
             if p.blur:
                 reasons.extend(p.blur.reasons[:2])
@@ -392,9 +416,27 @@ class Inspector(tk.Frame):
             if str(b.cget("state")) != want:
                 b.configure(state=want)
 
-        parts += ["info", "files"]
+        parts += ["keywords", "info", "files"]
+        self._update_keywords([p])
         self._update_info(p)
         self._arrange(tuple(parts))
+
+    def _update_keywords(self, photos: List[Photo]) -> None:
+        common = [k for k in photos[0].keywords if all(k.lower() in (x.lower() for x in p.keywords) for p in photos[1:])]
+        some = {k.lower() for p in photos for k in p.keywords} - {k.lower() for k in common}
+        if common or some:
+            text = "  ·  ".join(common)
+            if some:
+                text += ("  ·  " if common else "") + f"+{len(some)} on some photos"
+            _grow_only(self.kw_text, text, "small", px(270))
+            _set(self.kw_text, fg=T.TEXT)
+        else:
+            _grow_only(self.kw_text, "No keywords", "small", px(270))
+            _set(self.kw_text, fg=T.FAINT)
+        captions = {p.caption for p in photos}
+        cap = captions.pop() if len(captions) == 1 else "Different captions"
+        _grow_only(self.caption_text, cap or "No caption", "small", px(270))
+        _set(self.caption_text, fg=T.MUTE if cap else T.FAINT)
 
     def _update_info(self, p: Photo) -> None:
         md = p.meta
@@ -411,10 +453,19 @@ class Inspector(tk.Frame):
             vals["Lens"] = md.lens
         settings = md.format_exif_summary()
         if settings != "No EXIF data":
-            vals["Settings"] = settings.replace(md.model or "~~", "").strip(" •")
+            vals["Settings"] = settings.replace(md.model or "~~", "").strip(" ·")
         if md.width and md.height:
             vals["Size"] = f"{md.width} × {md.height}  ({md.width * md.height / 1e6:.1f} MP)"
         vals["Files"] = ", ".join(f.name for f in p.files)
+        if p.faces is not None:
+            from ..core import faces as face_mod
+
+            lib = self.app.lib
+            vals["Faces"] = face_mod.describe(p.faces, lib.settings.blur_threshold if lib else 55.0)
+        if p.edited:
+            from ..core.develop import EditSettings
+
+            vals["Edits"] = EditSettings.from_json(p.edit).describe()
         for key, row in self.info_rows.items():  # every row stays, so the panel keeps its height
             if key in vals:
                 row.set(vals[key])
@@ -479,4 +530,5 @@ class Inspector(tk.Frame):
             best = max(analysed, key=lambda p: p.quality_score)
             self.sum_rows["Avg quality"].set(f"{avg:.0f}")
             self.sum_rows["Highest"].set(f"{best.name} ({best.quality_score:.0f})")
-        self._arrange(("multi_head", "decide", "summary", "multi_btns"))
+        self._update_keywords(photos)
+        self._arrange(("multi_head", "decide", "summary", "keywords", "multi_btns"))

@@ -7,11 +7,11 @@ from tkinter import ttk
 from typing import List, Optional
 
 from ..core.constants import COLOR_LABELS
-from ..core.library import SORT_KEYS, PhotoFilter, filter_and_sort, Photo
+from ..core.library import SORT_KEYS, Photo, PhotoFilter, filter_and_sort
 from . import theme as T
 from .inspector import Inspector
-from .thumbgrid import ThumbGrid
 from .theme import px
+from .thumbgrid import ThumbGrid
 from .viewer import CompareView, Loupe
 
 
@@ -28,6 +28,9 @@ class CullView(tk.Frame):
         self.blurry_var = tk.BooleanVar(value=False)
         self.grouped_var = tk.BooleanVar(value=False)
         self.collapse_var = tk.BooleanVar(value=False)
+        self.edited_var = tk.BooleanVar(value=False)
+        self.faces_var = tk.BooleanVar(value=False)
+        self.face_soft_var = tk.BooleanVar(value=False)
         self.size_var = tk.IntVar(value=int(app.settings.get("thumb_size", 190)))
         self.visible: List[Photo] = []
 
@@ -72,7 +75,7 @@ class CullView(tk.Frame):
         e = ttk.Entry(panel, textvariable=self.search_var)
         e.pack(**pad)
         self.search_entry = e
-        T.tip(e, "Filter by file name, folder, camera or lens")
+        T.tip(e, "Filter by file name, folder, camera, lens, keyword or caption (Ctrl+F). Several words narrow it down.")
         self._search_job = None
 
         def on_search(*_a):
@@ -128,6 +131,9 @@ class CullView(tk.Frame):
             (self.blurry_var, "Only blurry", "Photos below your sharpness threshold"),
             (self.grouped_var, "Only bursts / groups", "Photos that belong to a burst or similar-shot group"),
             (self.collapse_var, "Collapse groups to best", "Show just the best frame of each group"),
+            (self.faces_var, "Only with people", "Photos where faces were found"),
+            (self.face_soft_var, "Focus missed the face", "A face is in the photo but its eyes aren't sharp"),
+            (self.edited_var, "Only edited", "Photos you've adjusted in Edit"),
         ):
             cb = ttk.Checkbutton(panel, text=text, variable=var, style="Panel.TCheckbutton", command=self.apply_filters)
             cb.pack(anchor="w", padx=px(14))
@@ -148,7 +154,7 @@ class CullView(tk.Frame):
         ttk.Button(panel, text="Reset filters", style="PanelGhost.TButton", command=self.reset_filters).pack(
             anchor="w", padx=px(8), pady=px(4))
 
-        tk.Label(panel, text="P pick · X reject · U clear\n1-5 stars · 6-9 labels\nSpace loupe · C compare\n"
+        tk.Label(panel, text="P pick · X reject · U clear\n1-5 stars · 6-9 labels\nSpace loupe · E edit · C compare\n"
                              "Ctrl+Z undo · ? all shortcuts",
                  bg=T.PANEL, fg=T.FAINT, font=T.font("tiny"), justify="left", anchor="w").pack(
             side="bottom", fill="x", padx=px(14), pady=px(12))
@@ -192,7 +198,8 @@ class CullView(tk.Frame):
         self.label_var.set("")
         self._paint_labels()
         self.search_var.set("")
-        for v in (self.blurry_var, self.grouped_var, self.collapse_var):
+        for v in (self.blurry_var, self.grouped_var, self.collapse_var, self.edited_var, self.faces_var,
+                  self.face_soft_var):
             v.set(False)
         self.apply_filters()
 
@@ -236,6 +243,9 @@ class CullView(tk.Frame):
         f.only_blurry = self.blurry_var.get()
         f.only_grouped = self.grouped_var.get()
         f.hide_non_best = self.collapse_var.get()
+        f.only_edited = self.edited_var.get()
+        f.only_faces = self.faces_var.get()
+        f.only_face_soft = self.face_soft_var.get()
         self.app.settings["sort"] = self.sort_var.get()
         photos = lib.photos if lib else []
         self.visible = filter_and_sort(photos, f, self.sort_var.get())
@@ -331,6 +341,7 @@ class CullView(tk.Frame):
         m = tk.Menu(self, tearoff=0, bg=T.SURF, fg=T.TEXT, activebackground=T.ACC_DIM, activeforeground=T.TEXT,
                     bd=0)
         m.add_command(label="Open in loupe        Space", command=lambda: app.open_viewer(p))
+        m.add_command(label="Edit                         E", command=lambda: app.open_editor(p))
         m.add_command(label="Find similar photos", command=lambda: (app.switch_view("cull"), self.show_similar(p)))
         if len(sel) >= 2:
             m.add_command(label=f"Compare {min(4, len(sel))} photos      C", command=lambda: app.open_compare(sel[:4]))
@@ -355,6 +366,27 @@ class CullView(tk.Frame):
             if not p.is_best:
                 m.add_command(label="Make this the best of its group", command=lambda: app.make_best(p))
             m.add_command(label="Remove from group", command=lambda: app.remove_from_group(p))
+        targets = sel or [p]
+        n_t = len(targets)
+        ed = tk.Menu(m, tearoff=0, bg=T.SURF, fg=T.TEXT, activebackground=T.ACC_DIM)
+        many = f" ({n_t})" if n_t > 1 else ""
+        ed.add_command(label=f"Auto tone{many}", command=lambda: app.auto_tone_photos(targets))
+        ed.add_command(label=f"Auto tone + white balance{many}",
+                       command=lambda: app.auto_tone_photos(targets, white_balance=True))
+        from ..core import looks as lk
+
+        lm = tk.Menu(ed, tearoff=0, bg=T.SURF, fg=T.TEXT, activebackground=T.ACC_DIM)
+        for name in lk.look_names():
+            lm.add_command(label=name, command=lambda n=name: app.apply_look_to(targets, n))
+        ed.add_cascade(label=f"Apply look{many}", menu=lm)
+        ed.add_separator()
+        ed.add_command(label="Copy edits          Ctrl+Shift+C", command=lambda: app.copy_edits(p),
+                       state="normal" if p.edited else "disabled")
+        ed.add_command(label=f"Paste edits{many}    Ctrl+Shift+V", command=lambda: app.paste_edits(targets),
+                       state="normal" if app.edit_clipboard is not None else "disabled")
+        ed.add_command(label=f"Remove edits{many}", command=lambda: app.reset_edits(targets),
+                       state="normal" if any(t.edited for t in targets) else "disabled")
+        m.add_cascade(label="Edits", menu=ed)
         m.add_separator()
         n_sel = max(1, len(sel))
         m.add_command(label=f"Save {n_sel} as JPG…   Ctrl+J",

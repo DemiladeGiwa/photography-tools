@@ -10,7 +10,7 @@ Quality ranking metrics.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -77,9 +77,22 @@ def _bins64(hist: np.ndarray) -> List[float]:
     return [round(float(v), 5) for v in h]
 
 
+def _hist_percentile(hist: np.ndarray, q: float) -> float:
+    """``np.percentile(values, q)`` for 8-bit values, from their 256-bin histogram (no sorting)."""
+    cum = np.cumsum(hist)
+    n = float(cum[-1])
+    if n <= 0:
+        return 0.0
+    pos = q / 100.0 * (n - 1)
+    lo = int(np.floor(pos))
+    v_lo = int(np.searchsorted(cum, lo, side="right"))
+    v_hi = int(np.searchsorted(cum, min(lo + 1, n - 1), side="right"))
+    return float(v_lo + (v_hi - v_lo) * (pos - lo))
+
+
 def compute_exposure_signals(bgr: np.ndarray, gray: Optional[np.ndarray] = None) -> dict:
     """Compute raw pixel exposure and luminance signals from an image buffer.
-    
+
     Pure function of pixels — cached in SQLite for fast multi-pass filtering.
     """
     if gray is None:
@@ -115,9 +128,9 @@ def compute_exposure_signals(bgr: np.ndarray, gray: Optional[np.ndarray] = None)
 
         hist_rgb = {"r": _bins64(hist_r), "g": _bins64(hist_g), "b": _bins64(hist_b)}
 
-        r_clip = float(np.sum(r_ch >= 252)) / float(total_pixels)
-        g_clip = float(np.sum(g_ch >= 252)) / float(total_pixels)
-        b_clip = float(np.sum(b_ch >= 252)) / float(total_pixels)
+        r_clip = float(hist_r[252:].sum())
+        g_clip = float(hist_g[252:].sum())
+        b_clip = float(hist_b[252:].sum())
 
         max_channel = np.maximum(np.maximum(r_ch, g_ch), b_ch)
         min_channel = np.minimum(np.minimum(r_ch, g_ch), b_ch)
@@ -161,8 +174,8 @@ def compute_exposure_signals(bgr: np.ndarray, gray: Optional[np.ndarray] = None)
     }
 
     # 4. Dynamic range utilization (percentile 1% to 99%)
-    p1 = float(np.percentile(gray, 1))
-    p99 = float(np.percentile(gray, 99))
+    p1 = _hist_percentile(hist_flat, 1)
+    p99 = _hist_percentile(hist_flat, 99)
     dynamic_range_utilization = max(0.0, min(100.0, (p99 - p1) / 255.0 * 100.0))
 
     return {
@@ -190,7 +203,6 @@ def score_exposure(signals: dict) -> ExposureResult:
     sh_clip = signals.get("shadow_clip_frac", 0.0)
     r_clip = signals.get("r_clip_frac", 0.0)
     b_clip = signals.get("b_clip_frac", 0.0)
-    spec_clip = signals.get("specular_clip_frac", 0.0)
     area_clip = signals.get("area_clip_frac", hl_clip)
     dr_util = signals.get("dynamic_range_utilization", 70.0)
     tonal = signals.get("tonal_zones", {})

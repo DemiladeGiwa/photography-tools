@@ -15,6 +15,7 @@ from . import theme as T
 from .common import header
 from .theme import px
 
+
 class ExportView(tk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, bg=T.BG)
@@ -88,12 +89,14 @@ class ExportView(tk.Frame):
         e = ttk.Entry(r, textvariable=self.ren_var)
         e.pack(side="left", fill="x", expand=True)
         T.tip(e, "Optional, e.g. Smith_Wedding_{seq:3}. Leave empty to keep names.")
-        ttk.Button(b, text="Export", style="Accent.TButton", command=self.export).pack(anchor="w", pady=(px(12), 0))
+        self.export_btn = ttk.Button(b, text="Export", style="Accent.TButton", command=self.export)
+        self.export_btn.pack(anchor="w", pady=(px(12), 0))
 
         # --- xmp
         c = T.Card(grid, "Send ratings to Lightroom / Capture One / Bridge",
                    "Writes an .xmp sidecar next to each decided photo (IMG_0001.xmp - the name Lightroom looks "
-                   "for). Existing edits in sidecars are kept. Rejects get Lightroom's 'rejected' rating.")
+                   "for) with its rating, label, keywords and caption. Existing edits in sidecars are kept. "
+                   "Rejects get Lightroom's 'rejected' rating.")
         c.grid(row=0, column=1, sticky="nsew", pady=(0, px(12)))
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x")
@@ -114,9 +117,11 @@ class ExportView(tk.Frame):
         self.rej_count.pack(fill="x", pady=(0, px(6)))
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x")
-        ttk.Button(r, text="Move to _Rejected folder", command=lambda: self.rejects("folder")).pack(side="left")
-        ttk.Button(r, text="Send to Recycle Bin", style="Danger.TButton",
-                   command=lambda: self.rejects("trash")).pack(side="left", padx=px(8))
+        self.rej_btns = (ttk.Button(r, text="Move to _Rejected folder", command=lambda: self.rejects("folder")),
+                         ttk.Button(r, text="Send to Recycle Bin", style="Danger.TButton",
+                                    command=lambda: self.rejects("trash")))
+        self.rej_btns[0].pack(side="left")
+        self.rej_btns[1].pack(side="left", padx=px(8))
 
         # --- already exported
         c = T.Card(grid, "Delete originals you've already exported",
@@ -157,6 +162,10 @@ class ExportView(tk.Frame):
         self.web_exif = tk.BooleanVar(value=True)
         ttk.Checkbutton(r, text="Keep camera info", variable=self.web_exif, style="Card.TCheckbutton").pack(
             side="left", padx=px(10))
+        self.web_edits = tk.BooleanVar(value=True)
+        cb = ttk.Checkbutton(r, text="Apply edits", variable=self.web_edits, style="Card.TCheckbutton")
+        cb.pack(side="left")
+        T.tip(cb, "Use the crop, exposure and colour you set in the Edit screen.")
         r = row("Watermark")
         self.web_wm = tk.StringVar(value=self.app.settings.get("watermark", ""))
         e = ttk.Entry(r, textvariable=self.web_wm)
@@ -171,16 +180,18 @@ class ExportView(tk.Frame):
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x", pady=(px(10), 0))
         ttk.Button(r, text="Export JPEGs", style="Accent.TButton", command=self.export_web).pack(side="left")
-        ttk.Button(r, text="Save selected as full-size JPG…", style="Small.TButton",
-                   command=lambda: self.app.save_selected_as_jpg(self.app.views["cull"].grid.selected_photos())
-                   ).pack(side="left", padx=px(8))
         ttk.Button(r, text="Preview", command=self.preview_web).pack(side="left", padx=px(8))
+        ttk.Button(r, text="Save selected as JPG…",
+                   command=lambda: self.app.save_selected_as_jpg(self.app.views["cull"].grid.selected_photos())
+                   ).pack(side="left")
         self.web_dest_hint = tk.Label(r, text="", bg=T.SURF, fg=T.FAINT, font=T.font("tiny"))
         self.web_dest_hint.pack(side="left")
 
         # --- reports
+        self._build_proofing(grid)
+
         c = T.Card(grid, "Reports & lists")
-        c.grid(row=3, column=0, columnspan=2, sticky="nsew")
+        c.grid(row=4, column=0, columnspan=2, sticky="nsew")
         r = tk.Frame(c.body, bg=T.SURF)
         r.pack(fill="x")
         ttk.Button(r, text="HTML contact sheet…", command=self.html).pack(side="left")
@@ -189,6 +200,85 @@ class ExportView(tk.Frame):
         ttk.Button(r, text="Copy names for Lightroom filter", command=self.copy_names).pack(side="left", padx=px(8))
         tk.Label(c.body, text="Reports use the photo selection chosen on the left.", bg=T.SURF, fg=T.FAINT,
                  font=T.font("tiny"), anchor="w").pack(fill="x", pady=(px(6), 0))
+
+    def _build_proofing(self, grid) -> None:
+        c = T.Card(grid, "Client proofing gallery",
+                   "A web page your client opens in any browser (from a zip, USB stick or any web host) to heart "
+                   "the photos they want. They send you the list; import it here and those photos are marked. "
+                   "Uses the photo selection above, with your edits and watermark.")
+        c.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(0, px(12)))
+        cols = tk.Frame(c.body, bg=T.SURF)
+        cols.pack(fill="x")
+        form = tk.Frame(cols, bg=T.SURF)
+        form.pack(side="left", fill="x", expand=True)
+
+        def row(label):
+            r = tk.Frame(form, bg=T.SURF)
+            r.pack(fill="x", pady=1)
+            tk.Label(r, text=label, bg=T.SURF, fg=T.MUTE, width=11, anchor="w").pack(side="left")
+            return r
+
+        self.g_title = tk.StringVar()
+        ttk.Entry(row("Title"), textvariable=self.g_title).pack(side="left", fill="x", expand=True)
+        self.g_msg = tk.StringVar(value="Tap the heart on your favourites, then press Send my selection.")
+        ttk.Entry(row("Message"), textvariable=self.g_msg).pack(side="left", fill="x", expand=True)
+        self.g_email = tk.StringVar(value=self.app.settings.get("gallery_email", ""))
+        e = ttk.Entry(row("Your e-mail"), textvariable=self.g_email)
+        e.pack(side="left", fill="x", expand=True)
+        T.tip(e, "Optional. Adds an 'E-mail it' button that sends the client's list to you.")
+        r = row("Size")
+        self.g_size = ttk.Combobox(r, state="readonly", values=["1200 px", "1600 px", "2048 px"], width=10)
+        self.g_size.set("1600 px")
+        self.g_size.pack(side="left")
+        self.g_wm = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r, text="Watermark (from Share-ready)", variable=self.g_wm, style="Card.TCheckbutton").pack(
+            side="left", padx=px(10))
+        self.g_zip = tk.BooleanVar(value=True)
+        ttk.Checkbutton(r, text="Also make a .zip to send", variable=self.g_zip, style="Card.TCheckbutton").pack(
+            side="left")
+        side = tk.Frame(cols, bg=T.SURF)
+        side.pack(side="right", fill="y", padx=(px(16), 0))
+        ttk.Button(side, text="Make gallery", style="Accent.TButton", command=self.make_gallery).pack(fill="x")
+        ttk.Button(side, text="Import client selection…", command=self.import_selection).pack(fill="x",
+                                                                                               pady=(px(6), 0))
+
+    def make_gallery(self) -> None:
+        lib = self.app.lib
+        if not lib:
+            return
+        photos = ex.select(lib, self._which())
+        if not photos:
+            return self.app.toast("No photos match that selection yet.", "warn")
+        from ..core import proofing as pf
+
+        title = self.g_title.get().strip() or lib.root.name
+        base = Path(self.dest_var.get().strip() or (lib.root.parent / f"{lib.root.name} - Selected"))
+        dest = base / f"{title} - gallery"
+        self.app.settings["gallery_email"] = self.g_email.get().strip()
+        opts = pf.GalleryOptions(destination=dest, title=title, message=self.g_msg.get().strip(),
+                                 email=self.g_email.get().strip(), long_edge=int(self.g_size.get().split()[0]),
+                                 watermark=self.web_wm.get() if self.g_wm.get() else "", make_zip=self.g_zip.get(),
+                                 artist=self.app.settings.get("artist", ""),
+                                 copyright=self.app.settings.get("copyright", ""))
+
+        def work(progress, stop):
+            return pf.make_gallery(lib, photos, opts, progress, stop)
+
+        def done(res):
+            index, n, errors = res
+            self.app.toast(f"Gallery of {n} photos ready" + (" (and a .zip to send)" if opts.make_zip else "") + "."
+                           + (f" {len(errors)} failed." if errors else ""), "warn" if errors else "ok")
+            fo.open_with_default_app(index)
+            fo.open_in_file_manager(dest.parent)
+
+        self.app.run_task("Making gallery", work, done)
+
+    def import_selection(self) -> None:
+        if not self.app.lib:
+            return self.app.toast("Open the shoot's folder first.", "warn")
+        from .dialogs import ImportSelectionDialog
+
+        ImportSelectionDialog(self.app)
 
     def _which(self) -> str:
         return next((k for k, v in ex.SELECTIONS.items() if v == self.sel_cb.get()), "picks")
@@ -200,13 +290,20 @@ class ExportView(tk.Frame):
             self.rej_count.configure(text="")
             return
         n = len(ex.select(lib, self._which()))
-        self.sel_count.configure(text=f"{n} photo{'s' if n != 1 else ''}")
+        if getattr(self, "_g_title_for", None) != lib.root:
+            self.g_title.set(lib.root.name)
+            self._g_title_for = lib.root
+        self.sel_count.configure(text=f"{n} photo{'s' if n != 1 else ''}", fg=T.ACC if n else T.MUTE)
         if not self.dest_var.get() or self._dest_auto:
             # Next to the shoot, not inside it (so exports don't show up as duplicates).
             self.dest_var.set(str(lib.root.parent / f"{lib.root.name} - Selected"))
             self._dest_auto = True
         nrej = sum(1 for p in lib.photos if p.flag == FLAG_REJECT)
-        self.rej_count.configure(text=f"{nrej} rejected photos" if nrej else "No rejects yet")
+        self.rej_count.configure(text=f"{nrej} rejected photo{'s' if nrej != 1 else ''}" if nrej else "No rejects yet",
+                                 fg=T.REJECT if nrej else T.MUTE)
+        self.export_btn.state(["!disabled"] if n else ["disabled"])
+        for b in self.rej_btns:
+            b.state(["!disabled"] if nrej else ["disabled"])
 
     def pick_dest(self) -> None:
         d = filedialog.askdirectory(title="Export to…", parent=self)
@@ -304,7 +401,9 @@ class ExportView(tk.Frame):
         return we.WebExportOptions(destination=dest, long_edge=we.SIZE_PRESETS.get(self.web_size.get(), 2048),
                                    quality=max(50, min(100, q)), keep_exif=self.web_exif.get(),
                                    watermark=self.web_wm.get(), position=self.web_pos.get(),
-                                   opacity=float(self.web_op.get()), rename_template=self.ren_var.get().strip())
+                                   opacity=float(self.web_op.get()), rename_template=self.ren_var.get().strip(),
+                                   apply_edits=self.web_edits.get(), artist=self.app.settings.get("artist", ""),
+                                   copyright=self.app.settings.get("copyright", ""))
 
     def preview_web(self) -> None:
         lib = self.app.lib

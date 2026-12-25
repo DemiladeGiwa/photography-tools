@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import os
 import platform
-import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from .. import __version__
 from ..core import analysis
@@ -64,6 +62,7 @@ class SettingsDialog(_Dialog):
         check("auto_analyze", "Analyse new photos automatically when a folder opens")
         check("auto_advance", "Auto-advance after pick / reject / rating")
         check("animations", "Animations")
+        check("check_updates", "Check for updates when the app starts")
 
         section("Performance")
         r = tk.Frame(body, bg=T.SURF)
@@ -74,6 +73,22 @@ class SettingsDialog(_Dialog):
         tk.Label(body, text=f"0 = automatic ({analysis.DEFAULT_WORKERS} on this computer). Lower it to keep the "
                             "computer responsive while analysing.", bg=T.SURF, fg=T.MUTE, font=T.font("small"),
                  justify="left", wraplength=px(380), anchor="w").pack(fill="x")
+
+        section("Your name on exported photos")
+        self.text_vars = {}
+        for key, label, hint in (("artist", "Photographer", "e.g. Demi Giwa"),
+                                 ("copyright", "Copyright", "e.g. © 2026 Demi Giwa. All rights reserved.")):
+            r = tk.Frame(body, bg=T.SURF)
+            r.pack(fill="x", pady=1)
+            tk.Label(r, text=label, bg=T.SURF, fg=T.TEXT, width=12, anchor="w").pack(side="left")
+            v = tk.StringVar(value=s.get(key, ""))
+            e = ttk.Entry(r, textvariable=v, width=34)
+            e.pack(side="left", fill="x", expand=True)
+            T.tip(e, hint)
+            self.text_vars[key] = v
+        tk.Label(body, text="Written into the EXIF of every JPG you save, share-ready export and gallery.",
+                 bg=T.SURF, fg=T.MUTE, font=T.font("small"), justify="left", wraplength=px(380),
+                 anchor="w").pack(fill="x")
 
         section("Data")
         r = tk.Frame(body, bg=T.SURF)
@@ -90,6 +105,8 @@ class SettingsDialog(_Dialog):
         btns = tk.Frame(self, bg=T.SURF)
         btns.pack(fill="x", padx=px(22), pady=(0, px(18)))
         ttk.Button(btns, text="About", style="Small.TButton", command=lambda: AboutDialog(app)).pack(side="left")
+        ttk.Button(btns, text="Check for updates", style="Small.TButton",
+                   command=lambda: app.check_for_updates(manual=True)).pack(side="left", padx=px(6))
         ttk.Button(btns, text="Save", style="Accent.TButton", command=self.save).pack(side="right")
         ttk.Button(btns, text="Cancel", command=self.destroy).pack(side="right", padx=px(8))
         self.center()
@@ -98,6 +115,8 @@ class SettingsDialog(_Dialog):
         s = self.app.settings
         for k, v in self.vars.items():
             s[k] = bool(v.get())
+        for k, v in self.text_vars.items():
+            s[k] = v.get().strip()
         try:
             s["threads"] = max(0, int(self.threads.get()))
         except (tk.TclError, ValueError):
@@ -109,6 +128,12 @@ class SettingsDialog(_Dialog):
         self.app.toast("Settings saved.", "ok")
 
 
+def _faces_available() -> bool:
+    from ..core import faces
+
+    return faces.available()
+
+
 class AboutDialog(_Dialog):
     def __init__(self, app):
         super().__init__(app, "About Photography Tools")
@@ -116,11 +141,12 @@ class AboutDialog(_Dialog):
         body.pack(fill="both", expand=True, padx=px(26), pady=px(22))
         tk.Label(body, text="Photography Tools", bg=T.SURF, fg=T.TEXT, font=T.font("big")).pack(anchor="w")
         tk.Label(body, text=f"Version {__version__}", bg=T.SURF, fg=T.ACC, font=T.font("bold")).pack(anchor="w")
-        tk.Label(body, text="Cull, group, organise and deliver photo shoots.\nMade by Demi. Free to use and share "
+        tk.Label(body, text="Cull, edit, organise and deliver photo shoots.\nMade by Demi. Free to use and share "
                             "(MIT licence).", bg=T.SURF, fg=T.MUTE, justify="left").pack(anchor="w", pady=(px(8), px(12)))
         info = [
             ("RAW support", "Yes (rawpy)" if HAS_RAWPY else "Off - install rawpy"),
             ("HEIC support", "Yes" if HAS_HEIF else "Off - install pillow-heif"),
+            ("Face detection", "Yes (YuNet, MIT licence)" if _faces_available() else "Off - needs OpenCV 4.8+"),
             ("Python", platform.python_version()),
             ("System", f"{platform.system()} {platform.release()}"),
             ("Settings", str(APP_DATA)),
@@ -130,5 +156,102 @@ class AboutDialog(_Dialog):
             r.pack(fill="x")
             tk.Label(r, text=k, bg=T.SURF, fg=T.MUTE, width=14, anchor="w", font=T.font("small")).pack(side="left")
             tk.Label(r, text=v, bg=T.SURF, fg=T.TEXT, anchor="w", font=T.font("small")).pack(side="left")
-        ttk.Button(body, text="Close", command=self.destroy).pack(anchor="e", pady=(px(16), 0))
+        r = tk.Frame(body, bg=T.SURF)
+        r.pack(fill="x", pady=(px(16), 0))
+        ttk.Button(r, text="Check for updates", style="Small.TButton",
+                   command=lambda: app.check_for_updates(manual=True)).pack(side="left")
+        ttk.Button(r, text="Close", command=self.destroy).pack(side="right")
         self.center()
+
+
+class ImportSelectionDialog(_Dialog):
+    """Paste (or open) the list a client sent from the proofing gallery and mark those photos."""
+
+    ACTIONS = [("pick", "Mark them as picks"), ("label:Purple", "Give them a purple label"),
+               ("rating:5", "Give them 5 stars")]
+
+    def __init__(self, app):
+        super().__init__(app, "Import client selection")
+        self.resizable(True, True)
+        body = tk.Frame(self, bg=T.SURF)
+        body.pack(fill="both", expand=True, padx=px(22), pady=(px(18), px(8)))
+        tk.Label(body, text="Import client selection", bg=T.SURF, fg=T.TEXT, font=T.font("h2"), anchor="w").pack(
+            fill="x")
+        tk.Label(body, text="Paste the list your client sent (from the gallery's 'Send my selection', an e-mail, "
+                            "a chat...). File names are found anywhere in the text.", bg=T.SURF, fg=T.MUTE,
+                 font=T.font("small"), anchor="w", justify="left", wraplength=px(460)).pack(fill="x",
+                                                                                          pady=(px(2), px(8)))
+        self.text = tk.Text(body, height=12, width=60, bg=T.BG, fg=T.TEXT, insertbackground=T.TEXT, relief="flat",
+                            font=T.font("mono"), highlightthickness=1, highlightbackground=T.LINE)
+        self.text.pack(fill="both", expand=True)
+        self.text.bind("<<Modified>>", self._changed)
+        try:
+            clip = app.clipboard_get()
+            from ..core.proofing import parse_selection
+
+            if parse_selection(clip):
+                self.text.insert("1.0", clip)
+        except Exception:
+            pass
+        r = tk.Frame(body, bg=T.SURF)
+        r.pack(fill="x", pady=(px(8), 0))
+        ttk.Button(r, text="Open a file…", style="Small.TButton", command=self._open).pack(side="left")
+        self.found = tk.Label(r, text="", bg=T.SURF, fg=T.ACC, font=T.font("small"))
+        self.found.pack(side="left", padx=px(10))
+        self.action = tk.StringVar(value=app.settings.get("selection_action", "pick"))
+        for value, label in self.ACTIONS:
+            ttk.Radiobutton(body, text=label, value=value, variable=self.action, style="Card.TRadiobutton").pack(
+                anchor="w")
+        btns = tk.Frame(self, bg=T.SURF)
+        btns.pack(fill="x", padx=px(22), pady=(px(8), px(18)))
+        ttk.Button(btns, text="Apply", style="Accent.TButton", command=self.apply).pack(side="right")
+        ttk.Button(btns, text="Cancel", command=self.destroy).pack(side="right", padx=px(8))
+        self._changed()
+        self.center()
+
+    def _open(self) -> None:
+        from tkinter import filedialog
+
+        f = filedialog.askopenfilename(parent=self, title="Client's selection",
+                                       filetypes=[("Text", "*.txt"), ("All files", "*.*")])
+        if f:
+            try:
+                self.text.delete("1.0", "end")
+                self.text.insert("1.0", Path(f).read_text(encoding="utf-8", errors="replace"))
+            except OSError as e:
+                self.app.toast(f"Couldn't read that file: {e}", "error")
+
+    def _matches(self):
+        from ..core.proofing import match_selection, parse_selection
+
+        stems = parse_selection(self.text.get("1.0", "end"))
+        matched, missing = match_selection(self.app.lib, stems) if self.app.lib else ([], stems)
+        return stems, matched, missing
+
+    def _changed(self, _e=None) -> None:
+        self.text.edit_modified(False)
+        stems, matched, missing = self._matches()
+        if not stems:
+            self.found.configure(text="No file names found yet", fg=T.MUTE)
+        else:
+            self.found.configure(text=f"{len(matched)} photos found" + (f" · {len(missing)} not in this folder"
+                                                                        if missing else ""),
+                                 fg=T.ACC if matched else T.WARN)
+
+    def apply(self) -> None:
+        from ..core.proofing import apply_selection
+
+        stems, matched, missing = self._matches()
+        if not matched:
+            return self.app.toast("None of those names are photos in this folder.", "warn")
+        self.app.settings["selection_action"] = self.action.get()
+        self.app.push_undo(matched)
+        apply_selection(self.app.lib, matched, self.action.get())
+        self.destroy()
+        self.app.refresh_all()
+        msg = f"Marked {len(matched)} photos from the client's selection."
+        if missing:
+            msg += f" {len(missing)} names weren't found: " + ", ".join(missing[:4]) + ("…" if len(missing) > 4 else "")
+        self.app.toast(msg, "warn" if missing else "ok", action=("Undo", self.app.undo_decision))
+        if self.action.get() == "pick":
+            self.app.show_flag_filter("picks")

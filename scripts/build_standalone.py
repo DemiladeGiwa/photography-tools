@@ -100,7 +100,9 @@ def build(onefile: bool = False, debug: bool = False, installer: bool = True) ->
     cmd = [sys.executable, "-m", "PyInstaller", f"--name={APP}", "--noconfirm", "--clean",
            f"--paths={ROOT}", "--collect-submodules=photo_sorter", "--exclude-module=photo_sorter.tests",
            "--exclude-module=pytest", "--hidden-import=PIL._tkinter_finder",
-           f"--add-data={ROOT / 'photo_sorter' / 'gui' / 'assets'}{sep}photo_sorter/gui/assets"]
+           f"--add-data={ROOT / 'photo_sorter' / 'gui' / 'assets'}{sep}photo_sorter/gui/assets",
+           # face detector model (faces.py finds it next to the module or under sys._MEIPASS)
+           f"--add-data={ROOT / 'photo_sorter' / 'core' / 'models'}{sep}photo_sorter/core/models"]
     if ICON.exists():
         cmd.append(f"--icon={ICON}")
     if os.name == "nt":

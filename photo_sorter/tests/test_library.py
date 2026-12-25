@@ -1,5 +1,3 @@
-import json
-import shutil
 
 from photo_sorter.core import file_operations as fo
 from photo_sorter.core.constants import CACHE_DIRNAME

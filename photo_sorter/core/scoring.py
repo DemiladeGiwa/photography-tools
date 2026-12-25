@@ -21,7 +21,11 @@ def compute_quality(
     sharpness_weight: float = 60.0,
     exposure_weight: float = 40.0,
     focus_profile: str = "balanced",
+    face_focus: Optional[float] = None,
 ) -> QualityResult:
+    """``face_focus``: sharpness of the main face's eyes (see faces.py). When there is one, it counts for
+    a big part of the sharpness - the eyes are what has to be in focus in a photo of people - except in
+    the Landscape profile."""
     total = max(0.001, sharpness_weight + exposure_weight)
     sw, ew = sharpness_weight / total, exposure_weight / total
     reasons, tags = [], []
@@ -50,6 +54,26 @@ def compute_quality(
             reasons.append("Soft areas towards the frame edges")
     else:
         sharp, s_label = 50.0, "Unknown"
+
+    if face_focus is not None and blur_signals and focus_profile != "landscape_edge":
+        w = {"portrait_subject": 0.75, "action_burst": 0.45}.get(focus_profile, 0.6)
+        scene = sharp
+        sharp = w * face_focus + (1 - w) * scene
+        if face_focus >= 70:
+            tags.append("eyes_sharp")
+            reasons.append(f"Eyes in focus ({face_focus:.0f})")
+        elif face_focus < 45:
+            tags.append("face_soft")
+            reasons.insert(0, f"Focus missed the face (eyes {face_focus:.0f})" if scene >= 55
+                           else f"Face is soft (eyes {face_focus:.0f})")
+        if sharp >= 80:
+            s_label = "Tack sharp"
+        elif sharp >= 62:
+            s_label = "Sharp"
+        elif sharp >= 45:
+            s_label = "Slightly soft"
+        else:
+            s_label = "Blurry"
 
     if exposure_signals:
         er = score_exposure(exposure_signals)

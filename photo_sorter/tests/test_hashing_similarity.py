@@ -2,8 +2,9 @@ import cv2
 import numpy as np
 
 from photo_sorter.core import hashing
-from photo_sorter.core.similarity import BKTree, histogram_similarity, histogram_signature
-from .conftest import make_sharp_image, make_blurry_image, make_noisy_image
+from photo_sorter.core.similarity import BKTree, histogram_signature, histogram_similarity
+
+from .conftest import make_sharp_image
 
 
 def test_hash_identical_image_has_zero_distance():

@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from . import blur_detector, exposure, hashing, image_loader, metadata
+from . import blur_detector, exposure, faces, hashing, image_loader, metadata
 from .cache import SignatureCache
 from .constants import ANALYSIS_MAX_DIM, ANALYSIS_VERSION, FEATURE_MAX_DIM, THUMB_MAX_DIM
 
@@ -66,7 +66,7 @@ def analyze_pixels(bgr_full: np.ndarray) -> Dict[str, Any]:
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     tiny = cv2.resize(gray, (TINY_SIZE, TINY_SIZE), interpolation=cv2.INTER_AREA)
     eq = cv2.equalizeHist(cv2.resize(gray, (128, 128), interpolation=cv2.INTER_AREA))
-    return {
+    out = {
         "blur": blur_detector.compute_blur_signals(sharp_gray),
         "exposure": exposure.compute_exposure_signals(bgr, gray),
         "phash": hashing.phash(gray),
@@ -79,6 +79,10 @@ def analyze_pixels(bgr_full: np.ndarray) -> Dict[str, Any]:
         "aw": int(bgr.shape[1]),
         "ah": int(bgr.shape[0]),
     }
+    found = faces.detect(bgr, sharp_gray)
+    if found is not None:  # None = face detection not available in this build
+        out["faces"] = found
+    return out
 
 
 def analyze_file(path: Path) -> Tuple[Optional[Dict[str, Any]], Optional[bytes], Optional[str]]:
