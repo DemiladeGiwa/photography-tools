@@ -63,3 +63,11 @@ def test_download_installer_checks_the_file(tmp_path, monkeypatch):
             updates.download_installer(updates.UpdateInfo("9.9.7", True, updates.RELEASES_PAGE))
     finally:
         httpd.shutdown()
+
+
+def test_installer_is_looked_for_on_the_versions_release():
+    url = updates.INSTALLER_URL.format(v="4.6.0")
+    assert url == ("https://github.com/DemiladeGiwa/photography-tools/releases/download/"
+                   "v4.6.0/PhotographyTools-4.6.0-Setup.exe")
+    assert updates.UpdateInfo("4.6.0", True, url).has_installer
+    assert not updates.UpdateInfo("4.6.0", True, updates.RELEASES_PAGE).has_installer

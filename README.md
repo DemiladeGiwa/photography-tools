@@ -1,6 +1,6 @@
 # Photography Tools (v4.6)
 
-**[Download the Windows installer (v4.3.0)](https://github.com/DemiladeGiwa/photography-tools/raw/main/download/PhotographyTools-4.3.0-Setup.exe)** · no Python needed. Windows may warn that the app isn't code-signed: click **More info › Run anyway**.
+**[Download the Windows installer (v4.6.0)](https://github.com/DemiladeGiwa/photography-tools/releases/download/v4.6.0/PhotographyTools-4.6.0-Setup.exe)** · no Python needed · [all releases](https://github.com/DemiladeGiwa/photography-tools/releases). Windows may warn that the app isn't code-signed: click **More info › Run anyway**.
 
 A fast desktop app for getting through a shoot. You can cull it (with face and eye-focus checks), find bursts and duplicates, auto-pick the keepers, edit and crop (RAW files included, with Lightroom-style looks), sort everything into folders, deliver JPEGs or a client proofing gallery, or hand the result to Lightroom, all from one window.
 
@@ -48,7 +48,7 @@ Your settings, recent folders, analysis caches, decisions and edits are stored o
 
 * **Installed with Setup.exe:** run the new `PhotographyTools-<version>-Setup.exe`. It upgrades in place (same app ID) and keeps everything.
 * **Portable folder / existing exe:** unzip `PhotographyTools-<version>-update.zip`, run `Update-PhotographyTools.bat` and give it the folder your current `PhotographyTools.exe` is in. Close the app first.
-* **Finding out about updates:** Settings › *Check for updates* (also checked once a day on start; turn it off in Settings). It compares with the version on GitHub and links to the new installer once it's in `download/`.
+* **Finding out about updates:** Settings › *Check for updates* (also checked once a day on start; turn it off in Settings). It compares with the version on GitHub and, once that version's installer is published as a [release](https://github.com/DemiladeGiwa/photography-tools/releases), offers to install it. Copies older than 4.6 look in the `download/` folder instead, which stops at 4.3.0, so update those once by hand from the releases page.
 
 Going from 4.3, 4.4 or 4.5 to 4.6 changes nothing you've saved, and 4.6 doesn't re-analyse anything. Going from 4.3 or 4.4 to 4.5 changes nothing you've saved. Edits are stored in the same decisions file as your picks and stars. The first time you open each folder after updating to 4.5 it's re-analysed once in the background (to find faces); your decisions and edits are kept.
 
