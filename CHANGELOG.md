@@ -8,6 +8,7 @@
 - **Interface:** drawn icons instead of emoji and symbols, sentence-case labels, disabled buttons that look disabled, empty states on Import, readable chart colours on Insights.
 - **Faster analysis:** the exposure check reads its percentiles from the histogram it already has, which halves its time. 300 photos analyse in about 16 s on 4 cores (was 17 s); reopening is instant as before.
 - **Fixes:** Shutter speeds and apertures that some cameras store as fractions were shown wrong (e.g. "(1, 250)"). Score bars in the details panel were cut off at narrow widths. Messages appear at the bottom centre so they don't cover the panels. The loupe's info line had a stray gap.
+- **Downloads move to GitHub releases.** The installer for 4.6.0 and later is on the releases page, and *Check for updates* looks there. Copies of 4.5 can't find it on their own, so install 4.6.0 once by hand.
 - **For developers:** `App` split into mixins (`tasks.py`, `decisions.py`, `edits.py`), ruff config in `pyproject.toml`, tests and Windows build on GitHub Actions.
 
 ## 4.5.0

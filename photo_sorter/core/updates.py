@@ -1,8 +1,8 @@
 """Check GitHub for a newer version of Photography Tools.
 
 Reads the version number of the latest code on the project's main branch and,
-if it is newer than this copy, whether its Windows installer has been uploaded
-yet. Nothing happens unless you agree: "Update now" downloads the installer
+if it is newer than this copy, whether its Windows installer has been published
+as a GitHub release yet. Nothing happens unless you agree: "Update now" downloads the installer
 (checked to be a complete Windows program), runs it in its quiet mode and closes
 the app; the installer upgrades in place and starts the new version. Settings,
 decisions, edits and caches live outside the program and are kept.
@@ -24,8 +24,9 @@ from .. import __version__
 
 REPO = "DemiladeGiwa/photography-tools"
 VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/main/photo_sorter/__init__.py"
-INSTALLER_URL = f"https://github.com/{REPO}/raw/main/download/PhotographyTools-{{v}}-Setup.exe"
-RELEASES_PAGE = f"https://github.com/{REPO}/tree/main/download"
+# From 4.6.0 installers are published as GitHub releases (tag v<version>), not committed to the repo.
+INSTALLER_URL = f"https://github.com/{REPO}/releases/download/v{{v}}/PhotographyTools-{{v}}-Setup.exe"
+RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 _UA = {"User-Agent": f"PhotographyTools/{__version__}"}
 
 
